@@ -6,6 +6,7 @@ import { BlockerResolver, ghPullRequest, type AgentFacts } from "./server/blocke
 import { installBridge } from "./server/bridge";
 import { chatNamer, hostNamesChats } from "./server/chat-title";
 import { Equipped } from "./server/equipped";
+import { type AgentLink, helperIds, isHelperOf } from "./server/helpers";
 import { listen } from "./server/listener";
 import { hasBackgroundWork, Liveness, PARENT_AGENT_ID_LABEL, type LiveAgent } from "./server/liveness";
 import { dataDir } from "./server/paths";
@@ -59,7 +60,14 @@ export default function contribute(server: PluginServerContext) {
   const equipped = new Equipped(dir);
   const isBackground = async (workspaceId: string) =>
     (await requirePaseo().workspaces.ref(workspaceId).refresh())?.background === true;
-  const isHelper = async (agentId: string) => !!(await requirePaseo().agents.ref(agentId).refresh())?.agent.labels?.[PARENT_AGENT_ID_LABEL];
+  const linkOf = async (agentId: string): Promise<AgentLink | null> => {
+    const agent = (await requirePaseo().agents.ref(agentId).refresh())?.agent;
+    return agent ? { id: agent.id, workspaceId: agent.workspaceId ?? null, parentAgentId: agent.labels?.[PARENT_AGENT_ID_LABEL] ?? null } : null;
+  };
+  const isHelper = async (agentId: string) => {
+    const agent = await linkOf(agentId);
+    return !!agent?.parentAgentId && isHelperOf(agent, await linkOf(agent.parentAgentId));
+  };
   const chatTitles = server.registerSettings(chatTitleSettings);
   /** "Name chats from the status card" is on, on a host that takes the title. */
   const namesChats = async () => {
@@ -80,17 +88,19 @@ export default function contribute(server: PluginServerContext) {
   );
 
   type AgentPayload = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];
-  /** Agents another agent started: the agent that started them reports status, so their cards from before stay hidden. */
-  const helpersAmong = (agents: readonly { id: string; parentAgentId: string | null }[]) =>
-    new Set(agents.filter((agent) => agent.parentAgentId).map((agent) => agent.id));
+  const linksOf = (agents: readonly AgentPayload[]): AgentLink[] =>
+    agents.map((agent) => ({ id: agent.id, workspaceId: agent.workspaceId ?? null, parentAgentId: parentOf(agent) }));
   const parentOf = (agent: AgentPayload) => agent.labels?.[PARENT_AGENT_ID_LABEL] ?? null;
+  /** Helpers' cards from before stay hidden: the agent that started them reports status. */
   const visibleCards = (helpers: ReadonlySet<string>, workspaceId?: string) =>
     store.list(workspaceId).filter((status) => !helpers.has(status.agentId));
   /** Live agents in a workspace that have never published a status. */
-  const silentAgents = (live: AgentPayload[], workspaceId: string): SilentAgent[] =>
-    live
-      .filter((agent) => agent.workspaceId === workspaceId && !parentOf(agent) && !store.get(agent.id))
+  const silentAgents = (live: AgentPayload[], workspaceId: string): SilentAgent[] => {
+    const helpers = helperIds(linksOf(live));
+    return live
+      .filter((agent) => agent.workspaceId === workspaceId && !helpers.has(agent.id) && !store.get(agent.id))
       .map((agent) => ({ agentId: agent.id, title: agent.title ?? null }));
+  };
   const isRunning = (agent: AgentPayload) => agent.status === "running" || agent.status === "initializing";
   const liveAgents = async (api: PaseoApi): Promise<AgentPayload[]> =>
     (await api.agents.list()).entries.map(({ agent }) => agent).filter((agent) => !agent.archivedAt && !agent.internal);
@@ -164,7 +174,7 @@ export default function contribute(server: PluginServerContext) {
     let cards: Status[] = [];
     const { backing } = await liveness.assess(async () => {
       const agents = await everyAgent(api);
-      cards = visibleCards(helpersAmong(agents));
+      cards = visibleCards(helperIds(agents));
       return { agents, statuses: cards };
     });
     const due = liveness.nextWakeAt();
@@ -271,7 +281,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(listStatuses, async ({ workspaceId, withBacking }, { paseo: api }) => {
     capture(api);
     const live = await liveAgents(api);
-    const statuses = visibleCards(helpersAmong(live.map((agent) => ({ id: agent.id, parentAgentId: parentOf(agent) }))), workspaceId).sort((a, b) =>
+    const statuses = visibleCards(helperIds(linksOf(live)), workspaceId).sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
     );
     const agents = Object.fromEntries(
