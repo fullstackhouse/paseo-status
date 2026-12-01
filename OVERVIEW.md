@@ -21,3 +21,4 @@ Each card says how long ago it was updated and how many turns have ended since, 
 - A status is only as current as the agent's last update. The only transcript text the plugin reads is a status block it asked for.
 - Statuses are stored as JSON under `~/.paseo/plugin-data/status/` on the daemon machine. Nothing leaves it.
 - Cards refresh every few seconds rather than instantly.
+- An agent started from another machine (connected hosts) gets its own card on the machine it runs on. The card of the agent that started it can't see that work, so its workspace may look idle until the other agent finishes.
