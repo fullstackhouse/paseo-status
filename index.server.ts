@@ -6,9 +6,10 @@ import { BlockerResolver, ghPullRequest, type AgentFacts } from "./server/blocke
 import { installBridge } from "./server/bridge";
 import { chatNamer, hostNamesChats } from "./server/chat-title";
 import { Equipped } from "./server/equipped";
-import { type AgentLink, helperIds, isHelperOf } from "./server/helpers";
+import { type AgentLink, helperIds, isHelperOf, linkOf as linkOfAgent, localParentId } from "./server/helpers";
+import { selfServerId } from "./server/hosts";
 import { listen } from "./server/listener";
-import { hasBackgroundWork, Liveness, PARENT_AGENT_ID_LABEL, type LiveAgent } from "./server/liveness";
+import { hasBackgroundWork, Liveness, type LiveAgent } from "./server/liveness";
 import { dataDir } from "./server/paths";
 import { isStatusPermission } from "./server/permissions";
 import { StatusService, type Courier } from "./server/service";
@@ -60,13 +61,18 @@ export default function contribute(server: PluginServerContext) {
   const equipped = new Equipped(dir);
   const isBackground = async (workspaceId: string) =>
     (await requirePaseo().workspaces.ref(workspaceId).refresh())?.background === true;
+  // This daemon's server id: an agent whose parent label names another server was started from another host.
+  const ownServerId = selfServerId();
   const linkOf = async (agentId: string): Promise<AgentLink | null> => {
     const agent = (await requirePaseo().agents.ref(agentId).refresh())?.agent;
-    return agent ? { id: agent.id, workspaceId: agent.workspaceId ?? null, parentAgentId: agent.labels?.[PARENT_AGENT_ID_LABEL] ?? null } : null;
+    return agent ? linkOfAgent(agent) : null;
   };
   const isHelper = async (agentId: string) => {
     const agent = await linkOf(agentId);
-    return !!agent?.parentAgentId && isHelperOf(agent, await linkOf(agent.parentAgentId));
+    if (!agent?.parentAgentId) return false;
+    const self = await ownServerId(requirePaseo());
+    const parentId = localParentId(agent, self);
+    return !!parentId && isHelperOf(agent, await linkOf(parentId), self);
   };
   const chatTitles = server.registerSettings(chatTitleSettings);
   /** "Name chats from the status card" is on, on a host that takes the title. */
@@ -88,15 +94,14 @@ export default function contribute(server: PluginServerContext) {
   );
 
   type AgentPayload = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];
-  const linksOf = (agents: readonly AgentPayload[]): AgentLink[] =>
-    agents.map((agent) => ({ id: agent.id, workspaceId: agent.workspaceId ?? null, parentAgentId: parentOf(agent) }));
-  const parentOf = (agent: AgentPayload) => agent.labels?.[PARENT_AGENT_ID_LABEL] ?? null;
+  /** The helpers among `agents`, judged against this daemon's server id. */
+  const helpersAmong = async (api: PaseoApi, agents: readonly AgentPayload[]) => helperIds(agents.map(linkOfAgent), await ownServerId(api));
   /** Helpers' cards from before stay hidden: the agent that started them reports status. */
   const visibleCards = (helpers: ReadonlySet<string>, workspaceId?: string) =>
     store.list(workspaceId).filter((status) => !helpers.has(status.agentId));
   /** Live agents in a workspace that have never published a status. */
-  const silentAgents = (live: AgentPayload[], workspaceId: string): SilentAgent[] => {
-    const helpers = helperIds(linksOf(live));
+  const silentAgents = async (api: PaseoApi, live: AgentPayload[], workspaceId: string): Promise<SilentAgent[]> => {
+    const helpers = await helpersAmong(api, live);
     return live
       .filter((agent) => agent.workspaceId === workspaceId && !helpers.has(agent.id) && !store.get(agent.id))
       .map((agent) => ({ agentId: agent.id, title: agent.title ?? null }));
@@ -134,6 +139,7 @@ export default function contribute(server: PluginServerContext) {
 
   /** Every non-archived agent on the host, background workspaces included: any can be a descendant. */
   const everyAgent = async (api: PaseoApi): Promise<LiveAgent[]> => {
+    const self = await ownServerId(api);
     const busyWorkspaces = new Set<string>();
     let page: string | undefined;
     do {
@@ -154,7 +160,8 @@ export default function contribute(server: PluginServerContext) {
         found.push({
           id: agent.id,
           running: isRunning(agent),
-          parentAgentId: parentOf(agent),
+          // A parent on another host is not in this list; one here with the same id is another agent.
+          parentAgentId: localParentId(linkOfAgent(agent), self),
           workspaceId: agent.workspaceId ?? null,
           workspaceBusy: !!agent.workspaceId && busyWorkspaces.has(agent.workspaceId),
         });
@@ -174,6 +181,7 @@ export default function contribute(server: PluginServerContext) {
     let cards: Status[] = [];
     const { backing } = await liveness.assess(async () => {
       const agents = await everyAgent(api);
+      // `everyAgent` already left out parents on other hosts, so their children lead here.
       cards = visibleCards(helperIds(agents));
       return { agents, statuses: cards };
     });
@@ -281,7 +289,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(listStatuses, async ({ workspaceId, withBacking }, { paseo: api }) => {
     capture(api);
     const live = await liveAgents(api);
-    const statuses = visibleCards(helperIds(linksOf(live)), workspaceId).sort((a, b) =>
+    const statuses = visibleCards(await helpersAmong(api, live), workspaceId).sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
     );
     const agents = Object.fromEntries(
@@ -290,7 +298,7 @@ export default function contribute(server: PluginServerContext) {
     const workspaces = workspaceId
       ? {}
       : Object.fromEntries((await api.workspaces.list()).entries.map((workspace) => [workspace.id, workspace.title || workspace.name]));
-    const silent = workspaceId ? silentAgents(live, workspaceId) : [];
+    const silent = workspaceId ? await silentAgents(api, live, workspaceId) : [];
     // Only the workspace summaries ask: it lists and probes every agent on the host.
     const backing =
       withBacking && !workspaceId
@@ -307,7 +315,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(refreshAll, async ({ workspaceId, auto }, { paseo: api }) => {
     capture(api);
-    const silent = workspaceId && !auto ? silentAgents(await liveAgents(api), workspaceId).map((agent) => agent.agentId) : [];
+    const silent = workspaceId && !auto ? (await silentAgents(api, await liveAgents(api), workspaceId)).map((agent) => agent.agentId) : [];
     return service.refreshAll(workspaceId, { auto, silent });
   });
   server.handle(refreshStatus, ({ agentId }, { paseo: api }) => {
