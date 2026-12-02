@@ -11,6 +11,7 @@ import { selfServerId } from "./server/hosts";
 import { listen } from "./server/listener";
 import { hasBackgroundWork, Liveness, type LiveAgent } from "./server/liveness";
 import { dataDir } from "./server/paths";
+import { hostSource, RemoteChildren } from "./server/remote";
 import { isStatusPermission } from "./server/permissions";
 import { StatusService, type Courier } from "./server/service";
 import { reportNeedsYou, snoozedWorkspaces } from "./server/snooze";
@@ -170,10 +171,13 @@ export default function contribute(server: PluginServerContext) {
     } while (cursor);
     return found;
   };
+  // Children an agent here started on a connected host (`create_agent` with a `serverId`): no list here shows them.
+  const remoteChildren = new RemoteChildren(hostSource(requirePaseo, () => ownServerId(requirePaseo())));
   const liveness = new Liveness(
     (agentId) => hasBackgroundWork(requirePaseo().agents.ref(agentId)),
     undefined,
     (agentId) => void service.wake(agentId).catch((error) => console.error(`[status] could not wake ${agentId}`, error)),
+    (agentIds) => remoteChildren.liveDescendants(agentIds),
   );
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   /** What backs each shown card now (sending the wake-ups that fell due), and arms a timer for the next one. */

@@ -42,7 +42,7 @@ export async function hasBackgroundWork(handle: object): Promise<boolean> {
 
 /**
  * Decides what backs each `working` or `blocked` card: the agent running, its workspace busy, its background work, or
- * any descendant agent (by parent link, recursively, in any workspace) that is. Remembers when live work
+ * any descendant agent (by parent link, recursively, in any workspace, or on a connected host) that is. Remembers when live work
  * was last seen (for the grace period) and whether descendants were live, so the moment the last one stops
  * while the parent sits idle schedules exactly one wake-up. State is in memory only.
  */
@@ -60,6 +60,11 @@ export class Liveness {
     private readonly now: () => number = () => Date.now(),
     /** Called once per wake-up that falls due, however many callers share the assessment. */
     private readonly onWake: (agentId: string) => void = () => undefined,
+    /**
+     * Live descendants on connected hosts, host-qualified, per agent asked for (`RemoteChildren`). Asked
+     * only for cards nothing on this host backs, once per assessment.
+     */
+    private readonly remoteLive: (agentIds: readonly string[]) => Promise<ReadonlyMap<string, readonly string[]>> = async () => new Map(),
   ) {}
 
   /** The agent's own turn ended: whatever its children did meanwhile, it has seen. */
@@ -140,18 +145,34 @@ export class Liveness {
       return ids.filter((_, index) => live[index]);
     };
 
+    // What this host shows for each card first; connected hosts are asked only about cards nothing here backs.
+    const shown = statuses.filter((status) => !status.archived);
+    const local = new Map<string, { self: boolean; descendants: boolean; liveChildren: string[] }>();
+    for (const status of shown) {
+      const agent = byId.get(status.agentId);
+      const running = agent?.running ?? false;
+      if (status.state === "working" || status.state === "blocked") {
+        local.set(status.agentId, { self: await anyLive([status.agentId]), descendants: await anyLive(descendantsOf(status.agentId)), liveChildren: [] });
+      } else if (status.state === "waiting_on_you" && !running) {
+        // A waiting card is a snapshot: a child the human set going again since makes it stale.
+        local.set(status.agentId, { self: false, descendants: false, liveChildren: await liveElsewhere(status.agentId, agent?.workspaceId ?? status.workspaceId) });
+      }
+    }
+    const unbacked = [...local].filter(([, seen]) => !seen.self && !seen.descendants && seen.liveChildren.length === 0).map(([agentId]) => agentId);
+    const remote = unbacked.length > 0 ? await this.remoteLive(unbacked) : new Map<string, readonly string[]>();
+
     const now = this.now();
     const backing = new Map<string, Backing>();
     const wake: string[] = [];
     const tracked = new Set<string>();
-    for (const status of statuses) {
-      if (status.archived) continue;
+    for (const status of shown) {
       const agent = byId.get(status.agentId);
       const running = agent?.running ?? false;
+      const seen = local.get(status.agentId) ?? { self: false, descendants: false, liveChildren: [] };
+      const remoteChildren = remote.get(status.agentId) ?? [];
       // Working and blocked cards both wait on what the agent started: track it, and wake the agent once it stops.
       if (status.state !== "working" && status.state !== "blocked") {
-        // A waiting card is a snapshot: a child the human set going again since makes it stale.
-        const liveChildren = running || status.state !== "waiting_on_you" ? [] : await liveElsewhere(status.agentId, agent?.workspaceId ?? status.workspaceId);
+        const liveChildren = [...seen.liveChildren, ...remoteChildren];
         backing.set(status.agentId, {
           running,
           live: running,
@@ -161,8 +182,8 @@ export class Liveness {
         continue;
       }
       tracked.add(status.agentId);
-      const self = await anyLive([status.agentId]);
-      const descendants = await anyLive(descendantsOf(status.agentId));
+      const self = seen.self;
+      const descendants = seen.descendants || remoteChildren.length > 0;
       if (self || descendants) this.lastLive.set(status.agentId, now);
       backing.set(status.agentId, { running, live: self || descendants, lastLiveAt: this.lastLive.get(status.agentId) });
 
