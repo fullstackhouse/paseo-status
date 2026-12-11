@@ -17,6 +17,14 @@ export interface AgentLink {
   parentServerId?: string | null;
 }
 
+/** Paseo's label on an agent a schedule started, naming the run (fullstackhouse/paseo#372). */
+export const SCHEDULE_RUN_LABEL = "paseo.schedule-run";
+
+/** Whether a schedule started the agent. */
+export function isScheduledRunAgent(agent: { labels?: Record<string, string> | null }): boolean {
+  return !!agent.labels?.[SCHEDULE_RUN_LABEL]?.trim();
+}
+
 /** An agent's parent labels. */
 export function linkOf(agent: { id: string; workspaceId?: string | null; labels?: Record<string, string> | null }): AgentLink {
   return {

@@ -170,6 +170,24 @@ describe("status", () => {
     expect(await service.refreshAll(WS, { silent: ["agent-2"] })).toEqual({ asked: 2 });
   });
 
+  it("publishes a scheduled run's card in its hidden workspace, ready for when Paseo shows the run", async () => {
+    const SCHEDULED = "scheduled-1";
+    const scoped = new StatusService(
+      store,
+      courier,
+      async () => WS,
+      () => true,
+      undefined,
+      async () => true,
+      undefined,
+      undefined,
+      undefined,
+      async (agentId) => agentId === SCHEDULED,
+    );
+    expect((await scoped.callTool(SCHEDULED, "status_set", status)).text).toBe("Status published (working).");
+    expect(await scoped.callTool(AGENT, "status_set", status)).toEqual({ text: BACKGROUND_SKIP });
+  });
+
   it("publishes no card for an agent in a background workspace, and tells it so", async () => {
     let background = true;
     const scoped = new StatusService(store, courier, async () => WS, () => true, undefined, async () => background);

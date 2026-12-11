@@ -108,6 +108,11 @@ export class StatusService {
      * instructions are fixed when it is created, so turning it on reaches only agents created afterwards.
      */
     private readonly namesChats: () => Promise<boolean> = async () => false,
+    /**
+     * An agent a schedule started keeps its card in its background workspace: Paseo shows a hidden run in the sidebar
+     * when it ends needing you (fullstackhouse/paseo#372), and the card is what tells you where it stands.
+     */
+    private readonly isScheduledRun: (agentId: string) => Promise<boolean> = async () => false,
   ) {}
 
   async instructionsFor(agentId: string | null): Promise<{ instructions: string | undefined }> {
@@ -136,7 +141,9 @@ export class StatusService {
       if (!agentId) throw new Error("PASEO_AGENT_ID is not set for this agent, so the status has no owner");
       const workspaceId = await this.workspaceOf(agentId);
       if (!workspaceId) throw new Error(`Agent ${agentId} has no workspace`);
-      if (await this.isBackground(workspaceId).catch(() => false)) return { text: BACKGROUND_SKIP };
+      const hidden =
+        (await this.isBackground(workspaceId).catch(() => false)) && !(await this.isScheduledRun(agentId).catch(() => false));
+      if (hidden) return { text: BACKGROUND_SKIP };
       if (await this.helper(agentId)) return { text: HELPER_SKIP };
       const input = SetInput.parse(args);
       if (isDoneWithNext(input)) return { text: DONE_WITH_NEXT, isError: true };

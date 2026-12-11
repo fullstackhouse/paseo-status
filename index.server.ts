@@ -6,7 +6,7 @@ import { BlockerResolver, ghPullRequest, type AgentFacts } from "./server/blocke
 import { installBridge } from "./server/bridge";
 import { chatNamer, hostNamesChats } from "./server/chat-title";
 import { Equipped } from "./server/equipped";
-import { type AgentLink, helperIds, isHelperOf, linkOf as linkOfAgent, localParentId } from "./server/helpers";
+import { type AgentLink, helperIds, isHelperOf, isScheduledRunAgent, linkOf as linkOfAgent, localParentId } from "./server/helpers";
 import { selfServerId } from "./server/hosts";
 import { listen } from "./server/listener";
 import { hasBackgroundWork, Liveness, type LiveAgent } from "./server/liveness";
@@ -92,6 +92,10 @@ export default function contribute(server: PluginServerContext) {
     isHelper,
     chatNamer(requirePaseo),
     namesChats,
+    async (agentId) => {
+      const agent = (await requirePaseo().agents.ref(agentId).refresh())?.agent;
+      return agent ? isScheduledRunAgent(agent) : false;
+    },
   );
 
   type AgentPayload = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];
