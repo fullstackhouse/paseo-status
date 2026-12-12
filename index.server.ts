@@ -75,6 +75,9 @@ export default function contribute(server: PluginServerContext) {
     const parentId = localParentId(agent, self);
     return !!parentId && isHelperOf(agent, await linkOf(parentId), self);
   };
+  /** Paseo's label on an agent a schedule started (fullstackhouse/paseo#372). */
+  const isScheduledRun = async (agentId: string) =>
+    !!(await requirePaseo().agents.ref(agentId).refresh())?.agent?.labels?.["paseo.schedule-run"]?.trim();
   const chatTitles = server.registerSettings(chatTitleSettings);
   /** "Name chats from the status card" is on, on a host that takes the title. */
   const namesChats = async () => {
@@ -92,6 +95,7 @@ export default function contribute(server: PluginServerContext) {
     isHelper,
     chatNamer(requirePaseo),
     namesChats,
+    isScheduledRun,
   );
 
   type AgentPayload = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];

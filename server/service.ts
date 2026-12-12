@@ -108,6 +108,11 @@ export class StatusService {
      * instructions are fixed when it is created, so turning it on reaches only agents created afterwards.
      */
     private readonly namesChats: () => Promise<boolean> = async () => false,
+    /**
+     * Agents a schedule started (`paseo.schedule-run`) publish cards while hidden: their first ask brings the run into
+     * the sidebar (paseo-asks), and a skip here read as "asks are off too", so runs never raised the ask.
+     */
+    private readonly isScheduledRun: (agentId: string) => Promise<boolean> = async () => false,
   ) {}
 
   async instructionsFor(agentId: string | null): Promise<{ instructions: string | undefined }> {
@@ -136,7 +141,9 @@ export class StatusService {
       if (!agentId) throw new Error("PASEO_AGENT_ID is not set for this agent, so the status has no owner");
       const workspaceId = await this.workspaceOf(agentId);
       if (!workspaceId) throw new Error(`Agent ${agentId} has no workspace`);
-      if (await this.isBackground(workspaceId).catch(() => false)) return { text: BACKGROUND_SKIP };
+      if ((await this.isBackground(workspaceId).catch(() => false)) && !(await this.isScheduledRun(agentId).catch(() => false))) {
+        return { text: BACKGROUND_SKIP };
+      }
       if (await this.helper(agentId)) return { text: HELPER_SKIP };
       const input = SetInput.parse(args);
       if (isDoneWithNext(input)) return { text: DONE_WITH_NEXT, isError: true };
