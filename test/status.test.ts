@@ -180,6 +180,12 @@ describe("status", () => {
     expect((await scoped.callTool(AGENT, "status_set", status)).text).toBe("Status published (working).");
   });
 
+  it("publishes a scheduled run's card while it is hidden, so the run doesn't take its asks for off too", async () => {
+    const run = new StatusService(store, courier, async () => WS, () => true, undefined, async () => true, undefined, undefined, undefined, async () => true);
+    expect((await run.callTool(AGENT, "status_set", status)).text).toBe("Status published (working).");
+    expect(store.get(AGENT)).toBeTruthy();
+  });
+
   describe("a chat title", () => {
     let named: { agentId: string; title: string }[];
     let titled: StatusService;
