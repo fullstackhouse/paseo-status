@@ -66,7 +66,7 @@ export function contributeWorkspaceSummaries(client: PluginClientContext): () =>
         label: latest ? `${STATE_LABELS[latest.state]} · ${age(latest.updatedAt)}` : undefined,
         panelId: "status",
         status: workspaceOverviewStatus(cards, agentOf, blockers),
-        cards: cards.map((card) => agentCard(card, backing[card.agentId] ?? fallbackBacking(agents[card.agentId]))),
+        cards: cards.map((card) => agentCard(card, backing[card.agentId] ?? fallbackBacking(agents[card.agentId]), blockers[card.agentId])),
       };
       const item = items.get(workspaceId);
       if (item) item.update(state);
