@@ -88,7 +88,7 @@ export const StatusSchema = z.object({
   /** The job's results, with what the store remembers about them (`Plan`). */
   milestones: z.array(MilestoneSchema).optional(),
   openEnded: z.boolean().optional(),
-  earlierDone: z.number().optional(),
+  earlierDone: z.array(z.string()).optional(),
   firstTotal: z.number().optional(),
   progressedAt: z.string().optional(),
   updatedAt: z.string(),

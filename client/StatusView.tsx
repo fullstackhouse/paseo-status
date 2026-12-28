@@ -309,8 +309,11 @@ function BlockedBy({ styles, blockers, openAgent }: { styles: Styles; blockers: 
 const SHOWN_DONE = 2;
 const MILESTONE_MARKS: Record<Milestone["state"], string> = { done: "✓", current: "●", left: "○" };
 
-/** The job's results in time order: finished, current, left, under their count. */
-function Milestones({ styles, plan }: { styles: Styles; plan: Plan }) {
+/**
+ * The job's results in time order: finished, current, left, under their count. An `earlier` card shows no
+ * count: its call may have left out what the count needs (`openEnded`, finished ones off a full list).
+ */
+function Milestones({ styles, plan, earlier: snapshot = false }: { styles: Styles; plan: Plan; earlier?: boolean }) {
   const progress = progressOf(plan);
   if (!progress) return null;
   const inState = (state: Milestone["state"]) => progress.milestones.filter((milestone) => milestone.state === state);
@@ -318,7 +321,7 @@ function Milestones({ styles, plan }: { styles: Styles; plan: Plan }) {
   const earlier = progress.done - Math.min(SHOWN_DONE, inState("done").length);
   return (
     <View style={styles.list}>
-      <Text style={styles.sectionTitle}>{`MILESTONES · ${fullCountLabel(progress)}`}</Text>
+      <Text style={styles.sectionTitle}>{snapshot ? "MILESTONES" : `MILESTONES · ${fullCountLabel(progress)}`}</Text>
       {earlier > 0 ? (
         <View style={styles.item}>
           <Text style={[styles.mark, styles.good]}>✓</Text>
@@ -488,7 +491,7 @@ function EarlierStatus(props: { card: StatusCardData; styles: Styles; theme: Plu
       {card.goal ? <Line styles={styles} label="Goal" text={card.goal} /> : null}
       <Text style={[styles.tldr, earlier && styles.muted]}>{card.tldr}</Text>
       {card.now ? <Line styles={styles} label="Now" text={card.now} /> : null}
-      <Milestones styles={styles} plan={card} />
+      <Milestones styles={styles} plan={card} earlier />
       {card.done.length > 0 && <List styles={styles} title="DONE" mark="✓" items={card.done} />}
       {card.next.length > 0 && <List styles={styles} title="NEXT" mark="→" items={card.next} />}
     </Pressable>

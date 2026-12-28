@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readdirSync, utimesSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -55,7 +55,7 @@ describe("milestones on status_set", () => {
     expect((await publish({ milestones: [m("a", "done")] })).isError).toBeFalsy();
   });
 
-  it.each(["Orders sync in 24 hours", "Python 3 support", "First 100 customers imported"])("accepts the title %j", (title) => {
+  it.each(["Orders sync in 24 hours", "Python 3 support", "First 100 customers imported", "Buyers can print A4 labels"])("accepts the title %j", (title) => {
     expect(milestoneProblem(undefined, [m("a", "left", title)])).toBeUndefined();
   });
 
@@ -72,6 +72,19 @@ describe("milestones on status_set", () => {
     expect(progressOf(store.get(AGENT)!)).toMatchObject({ done: 41 });
     const kinds = historyPage(store.history.read(WS), { limit: 10 }).timeline.map((event) => event.kind);
     expect(kinds).not.toContain("dropped");
+  });
+
+  it("lets finished ones go as soon as the new work doesn't fit, and counts one that comes back once", async () => {
+    const list = (from: number, to: number, state: Milestone["state"]) => Array.from({ length: to - from }, (_, index) => m(`m${from + index}`, state));
+    await publish({ milestones: list(0, 38, "done") });
+    expect((await publish({ milestones: [...list(3, 38, "done"), ...list(38, 43, "left")] })).isError).toBeFalsy();
+    expect(progressOf(store.get(AGENT)!)).toMatchObject({ done: 38, total: 43 });
+    // m0 is back and m3 makes room for it.
+    expect((await publish({ milestones: [m("m0", "done"), ...list(4, 38, "done"), ...list(38, 43, "left")] })).isError).toBeFalsy();
+    expect(progressOf(store.get(AGENT)!)).toMatchObject({ done: 38, total: 43 });
+    const { timeline } = historyPage(store.history.read(WS), { limit: 10 });
+    expect(timeline.filter((event) => event.kind === "dropped")).toEqual([]);
+    expect(timeline.filter((event) => event.kind === "finished" && event.milestone.id === "m0")).toHaveLength(1);
   });
 
   it("takes milestones from a reply block, and the rest of the card when they break a rule", async () => {
@@ -185,16 +198,20 @@ describe("history", () => {
     expect(store.history.read(WS).map((update) => update.tldr)).toEqual([card.tldr, "After."]);
   });
 
-  it("is removed 30 days after the last update, and only once the workspace is gone", async () => {
+  it("is removed once the workspace has been gone for 30 days, however old its last update", async () => {
     await publish({});
-    const path = join(dir, "history", readdirSync(join(dir, "history"))[0]!);
     const now = Date.now();
-    utimesSync(path, new Date(now - KEEP_MS - 1000), new Date(now - KEEP_MS - 1000));
-    store.history.prune(new Set([WS]), now);
-    expect(store.history.read(WS)).toHaveLength(1);
-    store.history.prune(new Set(), now - 2000);
-    expect(store.history.read(WS)).toHaveLength(1);
+    const later = now + KEEP_MS + 60_000;
+    store.history.prune(new Set([WS]), later);
+    store.history.prune(new Set(), later);
     store.history.prune(new Set(), now);
+    expect(store.history.read(WS)).toHaveLength(1);
+    // Restored in between: the count starts over.
+    store.history.prune(new Set([WS]), later);
+    store.history.prune(new Set(), later);
+    expect(store.history.read(WS)).toHaveLength(1);
+    store.history.prune(new Set(), later);
     expect(store.history.read(WS)).toEqual([]);
+    expect(readdirSync(join(dir, "history"))).toEqual([]);
   });
 });

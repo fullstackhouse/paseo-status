@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { MAX_MILESTONES, MilestoneSchema, type Milestone } from "./milestones";
+import { MilestoneSchema, needsRoom, type Milestone } from "./milestones";
 import { BlockerSchema, STATES } from "./status";
 
 /** One status_set call, as the card read after it: the goal and milestones it left out are filled in. */
@@ -46,6 +46,8 @@ export function deriveTimeline(updates: readonly Update[]): TimelineEvent[] {
   const events: TimelineEvent[] = [];
   let goal: string | undefined;
   let listed: Milestone[] | undefined;
+  /** Finished ones that left a full list to make room: not dropped, and not new if they come back. */
+  const hidden = new Map<string, Milestone>();
   for (const [index, update] of updates.entries()) {
     const { at } = update;
     if (index === 0) events.push({ kind: "start", at, ...(update.goal ? { goal: update.goal } : {}) });
@@ -57,7 +59,7 @@ export function deriveTimeline(updates: readonly Update[]): TimelineEvent[] {
     }
     goal = update.goal ?? goal;
     if (!update.milestones) continue;
-    events.push(...milestoneEvents(listed, update.milestones, { at, openEnded: update.openEnded === true }));
+    events.push(...milestoneEvents(listed, update.milestones, hidden, { at, openEnded: update.openEnded === true }));
     listed = update.milestones;
   }
   return events;
@@ -66,16 +68,19 @@ export function deriveTimeline(updates: readonly Update[]): TimelineEvent[] {
 function milestoneEvents(
   previous: readonly Milestone[] | undefined,
   next: readonly Milestone[],
+  hidden: Map<string, Milestone>,
   { at, openEnded }: { at: string; openEnded: boolean },
 ): TimelineEvent[] {
-  const before = new Map(previous?.map((milestone) => [milestone.id, milestone]));
+  const before = new Map([...hidden, ...(previous ?? []).map((milestone) => [milestone.id, milestone] as const)]);
   const after = new Set(next.map((milestone) => milestone.id));
   const events: TimelineEvent[] = [];
   const added = previous?.length && !openEnded ? next.filter((milestone) => !before.has(milestone.id)) : [];
   if (added.length > 0) events.push({ kind: "added", at, milestones: added });
-  // Finished ones only leave a full list to make room; they were not dropped from the job.
-  const madeRoom = (milestone: Milestone) => milestone.state === "done" && before.size >= MAX_MILESTONES;
-  const dropped = (previous ?? []).filter((milestone) => !after.has(milestone.id) && !madeRoom(milestone));
+  const gone = (previous ?? []).filter((milestone) => !after.has(milestone.id));
+  const madeRoom = previous !== undefined && needsRoom(previous, next) ? gone.filter((milestone) => milestone.state === "done") : [];
+  for (const milestone of madeRoom) hidden.set(milestone.id, milestone);
+  for (const id of after) hidden.delete(id);
+  const dropped = gone.filter((milestone) => !hidden.has(milestone.id));
   if (dropped.length > 0) events.push({ kind: "dropped", at, milestones: dropped });
   for (const milestone of next) {
     const old = before.get(milestone.id);

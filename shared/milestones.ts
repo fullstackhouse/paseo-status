@@ -19,8 +19,8 @@ export type Milestone = z.infer<typeof MilestoneSchema>;
 export interface Plan {
   milestones?: Milestone[];
   openEnded?: boolean;
-  /** Finished milestones left out of a full list; still counted. */
-  earlierDone?: number;
+  /** Ids of finished milestones left out of a full list; still counted. */
+  earlierDone?: string[];
   /** How many the first list had, to show that the job grew or shrank. */
   firstTotal?: number;
   /** When a milestone was last finished. */
@@ -40,7 +40,8 @@ export const ProgressSchema = z.object({
 });
 export type Progress = z.infer<typeof ProgressSchema>;
 
-const NUMBERED = /#\d+|\bPR[\s-]?\d+|\bA\d+\b/;
+// Paper sizes (A3 to A6) are ordinary words in a title, so those few ask numbers pass.
+const NUMBERED = /#\d+|\bPR[\s-]?\d+|\bA(?![3-6]\b)\d+\b/;
 
 const names = (milestones: readonly Milestone[]) => milestones.map((milestone) => `"${milestone.title}" (${milestone.id})`).join(", ");
 
@@ -53,12 +54,17 @@ export function milestoneProblem(previous: readonly Milestone[] | undefined, nex
   if (numbered.length > 0) {
     return `Milestone titles can't hold PR or ask numbers: ${names(numbered)}. Say in plain words what the human gets, and put the number in ref.`;
   }
-  // A full list has no room for new work unless finished milestones may go; `nextPlan` keeps counting them.
-  if (previous && previous.length < MAX_MILESTONES) {
+  // `nextPlan` keeps counting the ones that made room.
+  if (previous && !needsRoom(previous, next)) {
     const lost = finishedAndGone(previous, next);
     if (lost.length > 0) return `Finished milestones can't be dropped. Send the whole list again with: ${names(lost)}.`;
   }
   return undefined;
+}
+
+/** The old list and the new milestones don't fit in one list together, so finished ones may be left out. */
+export function needsRoom(previous: readonly Milestone[], next: readonly Milestone[]): boolean {
+  return new Set([...previous, ...next].map((milestone) => milestone.id)).size > MAX_MILESTONES;
 }
 
 function finishedAndGone(previous: readonly Milestone[], next: readonly Milestone[]): Milestone[] {
@@ -71,12 +77,14 @@ export function nextPlan(previous: Plan | undefined, input: Pick<Plan, "mileston
   const openEnded = (input.openEnded ?? previous?.openEnded) || undefined;
   if (!input.milestones) return { ...pickPlan(previous), openEnded };
   const before = previous?.milestones ?? [];
-  const wasDone = new Set(before.filter((milestone) => milestone.state === "done").map((milestone) => milestone.id));
+  const wasDone = new Set([...before.filter((milestone) => milestone.state === "done").map((milestone) => milestone.id), ...(previous?.earlierDone ?? [])]);
   const finished = input.milestones.some((milestone) => milestone.state === "done" && !wasDone.has(milestone.id));
+  const listed = new Set(input.milestones.map((milestone) => milestone.id));
+  const earlierDone = [...(previous?.earlierDone ?? []), ...finishedAndGone(before, input.milestones).map((milestone) => milestone.id)].filter((id) => !listed.has(id));
   return {
     milestones: input.milestones,
     openEnded,
-    earlierDone: (previous?.earlierDone ?? 0) + finishedAndGone(before, input.milestones).length || undefined,
+    earlierDone: earlierDone.length > 0 ? earlierDone : undefined,
     firstTotal: previous?.firstTotal ?? (input.milestones.length || undefined),
     progressedAt: finished ? now : previous?.progressedAt,
   };
@@ -89,8 +97,9 @@ export function pickPlan(plan: Plan | undefined): Plan {
 
 /** Undefined until the agent lists milestones. */
 export function progressOf(plan: Plan): Progress | undefined {
-  const { milestones, openEnded, earlierDone = 0, firstTotal, progressedAt } = plan;
+  const { milestones, openEnded, firstTotal, progressedAt } = plan;
   if (!milestones?.length) return undefined;
+  const earlierDone = plan.earlierDone?.length ?? 0;
   const total = earlierDone + milestones.length;
   return {
     done: earlierDone + milestones.filter((milestone) => milestone.state === "done").length,

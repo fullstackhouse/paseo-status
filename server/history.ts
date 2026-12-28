@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UpdateSchema, type Update } from "../shared/history";
 
-/** How long a gone workspace keeps its history: archiving can be undone. */
+/** How long a workspace's history outlives it: archiving can be undone. */
 export const KEEP_MS = 30 * 24 * 60 * 60_000;
 
 /** Every update ever published, one JSON line each, in one append-only file per workspace. */
@@ -25,12 +25,20 @@ export class StatusHistoryLog {
     return readFileSync(path, "utf8").split("\n").flatMap(parseLine);
   }
 
-  /** Removes the history of workspaces that are gone and had no update for `KEEP_MS`. */
+  /** Removes the history of workspaces missing for `KEEP_MS`. A `.gone` file marks when one was first missed. */
   prune(workspaceIds: ReadonlySet<string>, now = Date.now()): void {
     for (const name of readdirSync(this.dir)) {
-      if (!name.endsWith(".jsonl") || workspaceIds.has(decodeURIComponent(name.slice(0, -".jsonl".length)))) continue;
+      if (!name.endsWith(".jsonl")) continue;
       const path = join(this.dir, name);
-      if (now - statSync(path).mtimeMs > KEEP_MS) rmSync(path);
+      const marker = `${path}.gone`;
+      if (workspaceIds.has(decodeURIComponent(name.slice(0, -".jsonl".length)))) {
+        rmSync(marker, { force: true });
+      } else if (!existsSync(marker)) {
+        writeFileSync(marker, "");
+      } else if (now - statSync(marker).mtimeMs > KEEP_MS) {
+        rmSync(path);
+        rmSync(marker);
+      }
     }
   }
 
