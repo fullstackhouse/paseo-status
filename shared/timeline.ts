@@ -1,3 +1,4 @@
+import type { Milestone } from "./milestones";
 import { StatusInputSchema, type Status, type StatusInput } from "./status";
 
 /** The plugin timeline item that stands in for a status_set call: the status that call published. */
@@ -47,6 +48,14 @@ export function isCurrent(card: StatusCard, live: Status | undefined): boolean {
     card.tldr === live.tldr &&
     (card.now ?? "") === (live.now ?? "") &&
     same(card.done, live.done) &&
-    same(card.next, live.next)
+    same(card.next, live.next) &&
+    // Left out, they kept the stored ones, as the goal does.
+    (card.milestones === undefined || sameMilestones(card.milestones, live.milestones ?? [])) &&
+    (card.openEnded === undefined || card.openEnded === (live.openEnded ?? false))
   );
+}
+
+function sameMilestones(a: readonly Milestone[], b: readonly Milestone[]): boolean {
+  const same = (x: Milestone, y: Milestone) => x.id === y.id && x.title === y.title && x.state === y.state && x.due === y.due && x.ref === y.ref;
+  return a.length === b.length && a.every((milestone, index) => same(milestone, b[index]!));
 }

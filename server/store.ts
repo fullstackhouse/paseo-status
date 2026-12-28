@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { nextPlan } from "../shared/milestones";
 import type { Status } from "../shared/status";
+import { StatusHistoryLog } from "./history";
 
 type WorkspaceFile = Record<string, Status>;
 
-export type StatusInput = Pick<Status, "state" | "goal" | "tldr" | "now" | "done" | "next" | "blockedBy">;
+export type StatusInput = Pick<Status, "state" | "goal" | "tldr" | "now" | "done" | "next" | "blockedBy" | "milestones" | "openEnded">;
 
 /** One JSON file per workspace, keyed by agent. Single writer (the plugin process). */
 export class StatusStore {
@@ -12,10 +14,12 @@ export class StatusStore {
   private readonly cache = new Map<string, WorkspaceFile>();
   /** agentId → workspaceId for every status loaded, so turn hooks need no lookup. */
   private readonly owners = new Map<string, string>();
+  readonly history: StatusHistoryLog;
 
   constructor(root: string, private readonly now: () => Date = () => new Date()) {
     this.dir = join(root, "workspaces");
     mkdirSync(this.dir, { recursive: true });
+    this.history = new StatusHistoryLog(root);
     for (const id of this.workspaceIds()) this.read(id);
   }
 
@@ -34,18 +38,32 @@ export class StatusStore {
     const previous = this.get(agentId);
     // The goal is sticky: agents send it when the job or its overall progress changes, not every call.
     const goal = input.goal === undefined ? previous?.goal : input.goal.trim() || undefined;
-    return this.write(workspaceId, agentId, {
+    const updatedAt = this.now().toISOString();
+    const status = this.write(workspaceId, agentId, {
       ...input,
       goal,
+      ...nextPlan(previous, input, updatedAt),
       blockedBy: input.blockedBy?.length ? input.blockedBy : undefined,
       agentId,
       workspaceId,
-      updatedAt: this.now().toISOString(),
+      updatedAt,
       turnsSince: 0,
       repliesSince: 0,
       setThisTurn: true,
       refreshPending: previous?.refreshPending,
     });
+    this.record(status);
+    return status;
+  }
+
+  /** The card is already published, so a history that can't be written is logged, not thrown. */
+  private record(status: Status): void {
+    const { workspaceId, agentId, updatedAt: at, state, goal, tldr, now, done, next, blockedBy, milestones, openEnded } = status;
+    try {
+      this.history.append(workspaceId, { at, agentId, state, goal, tldr, now, done, next, blockedBy, milestones, openEnded });
+    } catch (error) {
+      console.error(`[status] could not record the update of ${agentId}`, error);
+    }
   }
 
   /** Bookkeeping that does not count as the agent updating its status. */

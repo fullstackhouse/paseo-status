@@ -4,6 +4,7 @@ import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/react-native
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Pressable, Text, View } from "react-native";
+import { fullCountLabel, progressOf, type Milestone, type Plan } from "../shared/milestones";
 import { isAnswered, listStatuses, type BlockerView, stateTone, refreshAll, refreshStatus, STALE_TURNS, syncAsks, type SilentAgent, type Status } from "../shared/status";
 import { isCurrent, type StatusCard as StatusCardData } from "../shared/timeline";
 
@@ -236,6 +237,7 @@ function StatusCard(props: {
       <Text style={styles.tldr}>{status.tldr}</Text>
       {status.now ? <Line styles={styles} label="Now" text={status.now} /> : null}
       {status.state === "blocked" && blockers.length > 0 && <BlockedBy styles={styles} blockers={blockers} openAgent={openAgent} />}
+      <Milestones styles={styles} plan={status} />
       {status.done.length > 0 && <List styles={styles} title="DONE" mark="✓" items={status.done} />}
       {status.next.length > 0 && <List styles={styles} title="NEXT" mark="→" items={status.next} />}
       <View style={styles.footer}>
@@ -296,6 +298,42 @@ function BlockedBy({ styles, blockers, openAgent }: { styles: Styles; blockers: 
         ) : (
           <View key={index} style={styles.item}>
             {row}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Finished milestones listed on a card; older ones fold into a count. */
+const SHOWN_DONE = 2;
+const MILESTONE_MARKS: Record<Milestone["state"], string> = { done: "✓", current: "●", left: "○" };
+
+/** The job's results in time order: finished, current, left, under their count. */
+function Milestones({ styles, plan }: { styles: Styles; plan: Plan }) {
+  const progress = progressOf(plan);
+  if (!progress) return null;
+  const inState = (state: Milestone["state"]) => progress.milestones.filter((milestone) => milestone.state === state);
+  const shown = [...inState("done").slice(-SHOWN_DONE), ...inState("current"), ...inState("left")];
+  const earlier = progress.done - Math.min(SHOWN_DONE, inState("done").length);
+  return (
+    <View style={styles.list}>
+      <Text style={styles.sectionTitle}>{`MILESTONES · ${fullCountLabel(progress)}`}</Text>
+      {earlier > 0 ? (
+        <View style={styles.item}>
+          <Text style={[styles.mark, styles.good]}>✓</Text>
+          <Text style={[styles.itemText, styles.muted]}>{`${earlier} earlier`}</Text>
+        </View>
+      ) : null}
+      {shown.map((milestone) => {
+        const note = [milestone.due ? `due ${milestone.due}` : null, milestone.ref].filter(Boolean).join(" · ");
+        return (
+          <View key={milestone.id} style={styles.item} accessibilityLabel={`${milestone.title}, ${milestone.state}`}>
+            <Text style={[styles.mark, milestone.state === "done" && styles.good]}>{MILESTONE_MARKS[milestone.state]}</Text>
+            <Text style={styles.itemText}>
+              {milestone.title}
+              {note ? <Text style={styles.muted}>{` · ${note}`}</Text> : null}
+            </Text>
           </View>
         );
       })}
@@ -450,6 +488,7 @@ function EarlierStatus(props: { card: StatusCardData; styles: Styles; theme: Plu
       {card.goal ? <Line styles={styles} label="Goal" text={card.goal} /> : null}
       <Text style={[styles.tldr, earlier && styles.muted]}>{card.tldr}</Text>
       {card.now ? <Line styles={styles} label="Now" text={card.now} /> : null}
+      <Milestones styles={styles} plan={card} />
       {card.done.length > 0 && <List styles={styles} title="DONE" mark="✓" items={card.done} />}
       {card.next.length > 0 && <List styles={styles} title="NEXT" mark="→" items={card.next} />}
     </Pressable>

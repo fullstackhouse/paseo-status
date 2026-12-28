@@ -10,6 +10,7 @@ import { ChatTitleSettings } from "./client/settings";
 import { contributeStatusRequests, opensOverview, toggleOverview } from "./client/overview";
 import { contributeWorkspaceSummaries } from "./client/summary";
 import { age, AgentStatus, ANSWERED_LABEL, POLL_MS, STATE_LABELS, StatusView } from "./client/StatusView";
+import { countLabel, progressOf } from "./shared/milestones";
 import { isAnswered, listStatuses, refreshStatus, STALE_TURNS, type Status, type TurnState } from "./shared/status";
 
 const STATE_ICONS: Record<Status["state"], string> = {
@@ -45,13 +46,14 @@ function PillPopover({ theme, layout, workspaceId, ...context }: PluginButtonCon
   return <AgentStatus theme={theme} compact={layout.compact} workspaceId={workspaceId} agentId={context.agentId} />;
 }
 
-/** The pill's face: the card's state and age, or a nudge when there is no card. */
+/** The pill's face: the card's state with its milestone count (its age without one), or a nudge when there is no card. */
 function pillFace(status: Status | undefined, agent: TurnState): { label: string; icon: string } {
   if (!status) return { label: "No status", icon: "Gauge" };
   const stale = status.turnsSince >= STALE_TURNS ? " · stale" : "";
   const answered = isAnswered(status, agent);
+  const progress = progressOf(status);
   return {
-    label: `${answered ? ANSWERED_LABEL : STATE_LABELS[status.state]} · ${age(status.updatedAt)}${stale}`,
+    label: `${answered ? ANSWERED_LABEL : STATE_LABELS[status.state]} · ${progress ? countLabel(progress) : age(status.updatedAt)}${stale}`,
     icon: answered ? "MessageCircleReply" : STATE_ICONS[status.state],
   };
 }

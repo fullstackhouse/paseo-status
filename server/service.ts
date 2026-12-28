@@ -1,14 +1,17 @@
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import { answersTurn, DONE_WITH_NEXT, isDoneWithNext, STALE_TURNS, StatusInputSchema, turnPrompt, type Status, type TurnOrigin } from "../shared/status";
+import { milestoneProblem } from "../shared/milestones";
 import type { StatusStore } from "./store";
 
 export const INSTRUCTIONS = `status_set publishes where your work stands to a status card the human reads in Paseo instead of asking you "where are we?".
 - Call it at the end of every turn that changed where things stand: started, finished or abandoned a step, got a result, became blocked, or started waiting on the human. Skip it for turns that changed nothing.
 - Call it before your final reply, and add no closing line after it: a collapsed turn shows only its last message, so a short line after the status card would hide your answer.
-- Each call replaces the whole status, so send every field every time, except goal.
+- Each call replaces the whole status, so send every field every time, except goal, milestones and openEnded.
 - Write for someone who skipped the transcript: plain words, no internal jargon, no file paths unless they matter.
-  - goal: one or two sentences on the whole job and its overall progress, so someone opening this workspace cold knows what it is for ("Ship the record-page redesign from #966 as 7 stacked PRs; 4 merged, QA fixes next"). Send it on your first call and again when the job or its overall progress changes; leaving it out keeps the last one.
+  - goal: one or two sentences. The first says what the whole job is for, without progress ("Let customers buy gift cards and pay with them"). Send it on your first call and again when the job changes; leaving it out keeps the last one.
+  - milestones: the job's 3 to 10 results the human would recognise, finished ones included, in order: {id, title, state: done, current or left, due?, ref?}. A title says in plain words what the human gets ("Customers can pay with a gift card"), not a step or a number ("Fix review comments", "PR #41"); the PR or ask goes in ref. Send the whole list on your first call and when one is finished, added or dropped, keeping ids; leaving it out keeps the last list. Finished ones stay in it.
+  - openEnded: true when the work has no end, such as a watch or a stream of small requests; each finished result is then a milestone.
   - tldr: one or two sentences. Where things stand right now.
   - now: what you are doing or waiting on this moment.
   - done: finished steps, each with its proof ("tests pass: 105/105", "PR #22 open, CI green"). Say "not committed" or "not pushed" when that is true.
@@ -61,7 +64,7 @@ export const WAKE_PROMPT =
 /** For agents created before the plugin was installed: they have no tool, so the status rides in their reply. */
 export const FALLBACK_PROMPT = `[status] The human asked where things stand, for a status card shown outside this chat. End your reply with a fenced code block tagged paseo-status holding one JSON object:
 \`\`\`paseo-status
-{"state": "working | waiting_on_you | blocked | done", "goal": "one or two plain sentences: the whole job and its overall progress", "tldr": "one or two plain sentences: where things stand right now", "now": "what you are doing or waiting on", "done": ["finished step, with its proof"], "next": ["what is left, in order; mark what needs the human"]}
+{"state": "working | waiting_on_you | blocked | done", "goal": "one or two plain sentences: what the whole job is for", "tldr": "one or two plain sentences: where things stand right now", "now": "what you are doing or waiting on", "done": ["finished step, with its proof"], "next": ["what is left, in order; mark what needs the human"], "milestones": [{"id": "pay", "title": "a result the human would recognise, in plain words, without PR or ask numbers", "state": "done | current | left"}]}
 \`\`\`
 Write for someone who skipped the transcript. Say "not committed" or "not pushed" when that is true. Then carry on with what you were doing, if anything.`;
 
@@ -147,6 +150,8 @@ export class StatusService {
       if (await this.helper(agentId)) return { text: HELPER_SKIP };
       const input = SetInput.parse(args);
       if (isDoneWithNext(input)) return { text: DONE_WITH_NEXT, isError: true };
+      const problem = this.milestoneProblem(agentId, input);
+      if (problem) return { text: problem, isError: true };
       const status = this.store.set(workspaceId, agentId, input);
       // Turning the setting off stops agents created while it was on from naming their chat.
       if (input.title && (await this.titles())) {
@@ -247,12 +252,24 @@ export class StatusService {
     try {
       const workspaceId = await this.workspaceOf(agentId);
       if (!workspaceId) return;
-      const input = SetInput.parse(JSON.parse(raw));
+      const input = this.replyInput(agentId, JSON.parse(raw));
       // No tool call to reject here: steps left at the end of a turn wait on the human.
       this.store.set(workspaceId, agentId, isDoneWithNext(input) ? { ...input, state: "waiting_on_you" } : input);
     } catch (error) {
       console.error(`[status] unreadable paseo-status block from ${agentId}`, error);
     }
+  }
+
+  /** No tool call to refuse here either: milestones that break a rule are left out, and the rest of the card counts. */
+  private replyInput(agentId: string, block: unknown): z.infer<typeof SetInput> {
+    const parsed = SetInput.safeParse(block);
+    if (parsed.success && !this.milestoneProblem(agentId, parsed.data)) return parsed.data;
+    const { milestones: _milestones, ...rest } = z.looseObject({}).parse(block);
+    return SetInput.parse(rest);
+  }
+
+  private milestoneProblem(agentId: string, input: z.infer<typeof SetInput>): string | undefined {
+    return input.milestones && milestoneProblem(this.store.get(agentId)?.milestones, input.milestones);
   }
 
   /** Refresh requests for agents that have never published a status; in memory only. */
