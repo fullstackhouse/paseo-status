@@ -8,6 +8,7 @@ import type {
 import { contributeChatCards } from "./client/chat-cards";
 import { ChatTitleSettings } from "./client/settings";
 import { contributeStatusHistory, contributeStatusRequests, opensOverview, toggleOverview } from "./client/overview";
+import { contributeStatusScreen } from "./client/status-screen";
 import { contributeWorkspaceSummaries } from "./client/summary";
 import { age, AgentStatus, ANSWERED_LABEL, POLL_MS, STATE_LABELS, StatusView } from "./client/StatusView";
 import { countLabel, progressOf } from "./shared/milestones";
@@ -132,7 +133,7 @@ export default function contribute(client: PluginClientContext) {
     locations: ["workspace", "explorer"],
     Component: WorkspacePanel,
   });
-  client.addScreen({ id: "status", title: "Status", Component: GlobalScreen });
+  contributeStatusScreen(client, GlobalScreen);
   client.addSettingsScreen({ id: "chat-titles", title: "Chat titles", icon: "MessageSquareText", Component: ChatTitleSettings });
   client.addCommandCenterItem({
     id: "open-status",
@@ -141,14 +142,6 @@ export default function contribute(client: PluginClientContext) {
     context: "workspace",
     keywords: ["status", "tldr", "summary", "where are we"],
     onSelect: ({ openPanel }) => openPanel("status"),
-  });
-  client.addCommandCenterItem({
-    id: "open-all-status",
-    title: "Open status across workspaces",
-    icon: "Gauge",
-    context: "global",
-    keywords: ["status", "tldr", "summary", "where are we"],
-    onSelect: ({ openScreen }) => openScreen({ screenId: "status" }),
   });
   // Replaces typing "tldr, where are we?": the agent updates its card instead of answering in chat.
   client.addSlashCommand({

@@ -8,7 +8,7 @@ Every agent created after the plugin is installed gets a `status` MCP server wit
 
 - Inline in the agent's chat, where it called `status_set`: the latest one is the live card, earlier ones show what they said then, collapsed.
 - A pill in each agent's composer with the card's state and milestone count, or its age when the agent listed none. Pressing it opens the workspace's Overview for that chat (a sheet on phones), or the card in a popover on a Paseo without it.
-- A **Status** row in the sidebar with how many agents are waiting on you, opening a screen with every workspace's cards.
+- A **Status** screen with every workspace's cards, from the command palette, on a Paseo without its own Workspaces screen.
 - A **Status** row in each workspace's Overview tab. Paseo also gets every card as facts (state, when it was written, whether you already replied, and what live work backs it) and decides from them, together with your open asks, whether the workspace needs you, is working, blocked or done. When a card says it waits on you but no ask records what, the Overview names the agent under Your move with **Sync asks**.
 - A **Status** panel in each workspace, with one card per agent, as a tab or in the Explorer.
 - `/paseo-status` in an agent's composer asks that agent to update its card and opens the panel.
