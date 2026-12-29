@@ -177,7 +177,7 @@ describe("history", () => {
     const updates = store.history.read(WS);
     expect(historyPage(updates, { limit: 10 }).agentId).toBe(AGENT);
     expect(historyPage(updates, { limit: 10, agentId: "agent-2" })).toMatchObject({ agentId: "agent-2", timeline: [{ kind: "start", goal: "Help out" }] });
-    expect(historyPage(updates, { limit: 10, agentId: "agent-3" })).toEqual({ agentId: null, timeline: [], updates: [], before: null });
+    expect(historyPage(updates, { limit: 10, agentId: "agent-3" })).toEqual({ agentId: null, timeline: [], updates: [], before: null, earlierMissing: false });
   });
 
   it("pages updates newest first, unmoved by updates that arrive meanwhile", async () => {

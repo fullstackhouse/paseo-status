@@ -68,6 +68,18 @@ describe("status in a real Paseo daemon", () => {
     expect(sandbox.card(veteran)).toMatchObject({ turnsSince: 0 });
   });
 
+  it("recovers a Claude agent's updates from its transcript when the plugin kept no history", async () => {
+    const own = () => sandbox.history().filter((update) => update.agentId === publisher).map((update) => update.tldr);
+    const before = own();
+    expect(before[0]).toBe("Created notes.txt.");
+
+    await sandbox.forgetHistory();
+    // The plugin reaches the daemon from its first event on.
+    await sandbox.paseo("archive", veteran);
+    await waitFor("the import", () => own().length > 0, 30_000);
+    expect(own()).toEqual(before);
+  });
+
   it("logs no plugin errors", async () => {
     expect(await sandbox.pluginLogs()).not.toMatch(/error|exception/i);
   });

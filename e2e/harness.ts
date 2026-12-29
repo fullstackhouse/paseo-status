@@ -131,6 +131,23 @@ export class Sandbox {
     return this.cards().find((card) => card.agentId === agentId);
   }
 
+  /** Every update in the history, oldest first. */
+  history(): { agentId: string; at: string; tldr: string }[] {
+    const dir = join(this.paseoHome, "plugin-data", "status", "history");
+    return readdirSync(dir)
+      .filter((file) => file.endsWith(".jsonl"))
+      .flatMap((file) => readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)));
+  }
+
+  /** Makes this host look upgraded from a plugin that kept no history, and loads the plugin again. */
+  async forgetHistory(): Promise<void> {
+    const data = join(this.paseoHome, "plugin-data", "status");
+    rmSync(join(data, "history"), { recursive: true });
+    rmSync(join(data, "history-import.json"));
+    await this.paseo("plugin", "reload", "paseo-status");
+    await waitFor("plugin running", async () => /paseo-status\s+running/.test(await this.paseo("plugin", "ls")), 30_000);
+  }
+
   /** What the Refresh button does, through the plugin's terminal endpoint. */
   async refresh(agentId: string): Promise<{ sent: boolean }> {
     const { port, token } = JSON.parse(readFileSync(join(this.paseoHome, "plugin-data", "status", "server.json"), "utf8"));

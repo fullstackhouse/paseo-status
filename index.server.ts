@@ -3,6 +3,7 @@ import { latestTurn, type PluginServerContext } from "@getpaseo/plugin/server";
 import { answersTurn, type Backing, type TurnOrigin, turnPrompt, listStatuses, needsYouSince, type BlockerView, type Status, refreshAll, refreshStatus, syncAsks, type SilentAgent } from "./shared/status";
 import { AgentDirectory, pickCaller } from "./server/agents";
 import { BlockerResolver, ghPullRequest, type AgentFacts } from "./server/blockers";
+import { HistoryImport } from "./server/import";
 import { installBridge } from "./server/bridge";
 import { chatNamer, hostNamesChats } from "./server/chat-title";
 import { Equipped } from "./server/equipped";
@@ -28,6 +29,7 @@ export default function contribute(server: PluginServerContext) {
     if (paseo) return;
     paseo = api;
     void pruneHistory(api).catch((error) => console.error("[status] could not prune old history", error));
+    void importHistory(api).catch((error) => console.error("[status] could not import earlier updates", error));
   };
   const requirePaseo = () => {
     if (!paseo) throw new Error("No daemon session yet");
@@ -49,6 +51,7 @@ export default function contribute(server: PluginServerContext) {
     return pickCaller(entries.map((entry) => entry.agent), cwd);
   };
   const store = new StatusStore(dir);
+  const historyImport = new HistoryImport(dir, store);
   /** Once per load: drops the history of workspaces that are gone. */
   const pruneHistory = async (api: PaseoApi) => {
     const ids = new Set<string>();
@@ -59,6 +62,26 @@ export default function contribute(server: PluginServerContext) {
       cursor = pageInfo.hasMore ? (pageInfo.nextCursor ?? undefined) : undefined;
     } while (cursor);
     store.history.prune(ids);
+  };
+  /** Every agent on the host that isn't archived, background workspaces included. */
+  const openAgents = async (api: PaseoApi): Promise<AgentPayload[]> => {
+    const found: AgentPayload[] = [];
+    let cursor: string | undefined;
+    do {
+      const { entries, pageInfo } = await api.agents.list({ includeBackground: true, filter: { includeBackground: true }, page: { limit: 200, cursor } });
+      for (const { agent } of entries) if (!agent.archivedAt) found.push(agent);
+      cursor = pageInfo.hasMore ? (pageInfo.nextCursor ?? undefined) : undefined;
+    } while (cursor);
+    return found;
+  };
+  /** Gives agents from before the history the updates in their Claude transcripts. */
+  const importHistory = async (api: PaseoApi) => {
+    const agents = await openAgents(api);
+    await historyImport.run(
+      agents.flatMap(({ id, workspaceId, cwd, createdAt, persistence }) =>
+        workspaceId ? [{ id, workspaceId, cwd, createdAt, sessionId: persistence?.sessionId }] : [],
+      ),
+    );
   };
   const courier: Courier = {
     async state(agentId) {
@@ -132,17 +155,8 @@ export default function contribute(server: PluginServerContext) {
   const blockerResolver = new BlockerResolver({
     pullRequest: ghPullRequest,
     agents: async () => {
-      const api = requirePaseo();
-      const found: AgentFacts[] = [];
-      let cursor: string | undefined;
-      do {
-        const { entries, pageInfo } = await api.agents.list({ includeBackground: true, filter: { includeBackground: true }, page: { limit: 200, cursor } });
-        for (const { agent } of entries) {
-          if (!agent.archivedAt) found.push({ id: agent.id, title: agent.title ?? null, workspaceId: agent.workspaceId ?? null, status: agent.status });
-        }
-        cursor = pageInfo.hasMore ? (pageInfo.nextCursor ?? undefined) : undefined;
-      } while (cursor);
-      return found;
+      const agents = await openAgents(requirePaseo());
+      return agents.map((agent): AgentFacts => ({ id: agent.id, title: agent.title ?? null, workspaceId: agent.workspaceId ?? null, status: agent.status }));
     },
     workspace: async (id) => {
       const workspace = await requirePaseo().workspaces.ref(id).refresh();
@@ -166,28 +180,14 @@ export default function contribute(server: PluginServerContext) {
       for (const workspace of entries) if (workspace.status === "running") busyWorkspaces.add(workspace.id);
       page = pageInfo.hasMore ? (pageInfo.nextCursor ?? undefined) : undefined;
     } while (page);
-    const found: LiveAgent[] = [];
-    let cursor: string | undefined;
-    do {
-      const { entries, pageInfo } = await api.agents.list({
-        includeBackground: true,
-        filter: { includeBackground: true },
-        page: { limit: 200, cursor },
-      });
-      for (const { agent } of entries) {
-        if (agent.archivedAt) continue;
-        found.push({
-          id: agent.id,
-          running: isRunning(agent),
-          // A parent on another host is not in this list; one here with the same id is another agent.
-          parentAgentId: localParentId(linkOfAgent(agent), self),
-          workspaceId: agent.workspaceId ?? null,
-          workspaceBusy: !!agent.workspaceId && busyWorkspaces.has(agent.workspaceId),
-        });
-      }
-      cursor = pageInfo.hasMore ? (pageInfo.nextCursor ?? undefined) : undefined;
-    } while (cursor);
-    return found;
+    return (await openAgents(api)).map((agent) => ({
+      id: agent.id,
+      running: isRunning(agent),
+      // A parent on another host is not in this list; one here with the same id is another agent.
+      parentAgentId: localParentId(linkOfAgent(agent), self),
+      workspaceId: agent.workspaceId ?? null,
+      workspaceBusy: !!agent.workspaceId && busyWorkspaces.has(agent.workspaceId),
+    }));
   };
   // Children an agent here started on a connected host (`create_agent` with a `serverId`): no list here shows them.
   const remoteChildren = new RemoteChildren(hostSource(requirePaseo, () => ownServerId(requirePaseo())));
@@ -337,7 +337,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(statusHistory, ({ workspaceId, ...request }, { paseo: api }) => {
     capture(api);
-    return historyPage(store.history.read(workspaceId), request);
+    return historyPage(store.history.read(workspaceId), request, (agentId) => historyImport.earlierMissing(agentId));
   });
   server.handle(refreshAll, async ({ workspaceId, auto }, { paseo: api }) => {
     capture(api);
