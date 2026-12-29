@@ -339,14 +339,14 @@ export default function contribute(server: PluginServerContext) {
     capture(api);
     return historyPage(store.history.read(workspaceId), request, (agentId) => historyImport.earlierMissing(agentId));
   });
-  server.handle(refreshAll, async ({ workspaceId, auto }, { paseo: api }) => {
+  server.handle(refreshAll, async ({ workspaceId, auto, about }, { paseo: api }) => {
     capture(api);
     const silent = workspaceId && !auto ? (await silentAgents(api, await liveAgents(api), workspaceId)).map((agent) => agent.agentId) : [];
-    return service.refreshAll(workspaceId, { auto, silent });
+    return service.refreshAll(workspaceId, { auto, silent, about });
   });
-  server.handle(refreshStatus, ({ agentId }, { paseo: api }) => {
+  server.handle(refreshStatus, ({ agentId, about }, { paseo: api }) => {
     capture(api);
-    return service.refresh(agentId);
+    return service.refresh(agentId, { about });
   });
   server.handle(syncAsks, ({ agentId }, { paseo: api }) => {
     capture(api);
@@ -363,7 +363,10 @@ export default function contribute(server: PluginServerContext) {
       return result;
     },
     // The same Refresh the UI does, for scripts and terminal use.
-    "/refresh": async (input) => service.refresh(refreshStatus.input.parse(input).agentId),
+    "/refresh": async (input) => {
+      const { agentId, about } = refreshStatus.input.parse(input);
+      return service.refresh(agentId, { about });
+    },
     // What each blocked card waits on, as the Overview shows it, for checking it from a terminal.
     "/blockers": async () => ({ blockers: await resolveBlockers(store.list()) }),
     // What backs each card, as Paseo's workspace attention gets it, for checking it from a terminal.

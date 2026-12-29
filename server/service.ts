@@ -1,6 +1,6 @@
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
-import { answersTurn, DONE_WITH_NEXT, isDoneWithNext, STALE_TURNS, StatusInputSchema, turnPrompt, type Status, type TurnOrigin } from "../shared/status";
+import { type About, answersTurn, DONE_WITH_NEXT, isDoneWithNext, STALE_TURNS, StatusInputSchema, turnPrompt, type Status, type TurnOrigin } from "../shared/status";
 import { milestoneProblem } from "../shared/milestones";
 import type { StatusStore } from "./store";
 
@@ -65,11 +65,17 @@ export const WAKE_PROMPT =
   "[status] Every agent you started has stopped and nothing of yours is running, but your status still says working or blocked. Check what your child agents left, carry on if something remains, and call status_set with where things stand.";
 
 /** For agents created before the plugin was installed: they have no tool, so the status rides in their reply. */
-export const FALLBACK_PROMPT = `[status] The human asked where things stand, for a status card shown outside this chat. End your reply with a fenced code block tagged paseo-status holding one JSON object:
-\`\`\`paseo-status
+const REPLY_BLOCK = `\`\`\`paseo-status
 {"state": "working | waiting_on_you | blocked | done", "goal": "one or two plain sentences: what the whole job is for", "tldr": "one or two plain sentences: where things stand right now", "now": "what you are doing or waiting on", "done": ["finished step, with its proof"], "next": ["what is left, in order; mark what needs the human"], "milestones": [{"id": "pay", "title": "a result the human would recognise, in plain words, without PR or ask numbers", "state": "done | current | left"}]}
 \`\`\`
 Write for someone who skipped the transcript. Say "not committed" or "not pushed" when that is true. Then carry on with what you were doing, if anything.`;
+
+export const FALLBACK_PROMPT = `[status] The human asked where things stand, for a status card shown outside this chat. End your reply with a fenced code block tagged paseo-status holding one JSON object:
+${REPLY_BLOCK}`;
+
+/** Ask for milestones. An agent created before `status_set` took them can only send them in its reply. */
+export const MILESTONES_PROMPT = `[status] The human wants to see how far the whole job is. List its milestones: the 3 to 10 results they would recognise, finished ones included, in order. A title says in plain words what the human gets ("Customers can pay with a gift card"), not a step, and holds no PR or ask number. If you have a status_set tool that takes milestones, call it with your current status and the list. Otherwise end your reply with a fenced code block tagged paseo-status holding one JSON object:
+${REPLY_BLOCK}`;
 
 const FENCED = /```paseo-status[^\n]*\n([\s\S]*?)```/g;
 
@@ -171,10 +177,10 @@ export class StatusService {
   /**
    * Ask one agent for an update: now if it is idle or can take a steer into its running turn. On a
    * provider without steering a send mid-turn would interrupt the agent, so that case waits for the
-   * turn to end (with the plain refresh prompt: `prompt` only replaces it for a send that goes out now).
+   * turn to end (then `prompt` is dropped for the plain refresh prompt, while `about` is kept).
    * `auto` asks at most once per update, so reopening the panel never nags.
    */
-  async refresh(agentId: string, { auto = false, prompt }: { auto?: boolean; prompt?: string } = {}): Promise<{ sent: boolean; skipped?: boolean }> {
+  async refresh(agentId: string, { auto = false, prompt, about }: { auto?: boolean; prompt?: string; about?: About } = {}): Promise<{ sent: boolean; skipped?: boolean }> {
     const status = this.store.get(agentId);
     // An update clears refreshRequestedAt, so a set value means the last request is still unanswered.
     if (auto && status?.refreshRequestedAt) return { sent: false, skipped: true };
@@ -182,11 +188,12 @@ export class StatusService {
     if (state === "gone") throw new Error("That agent is archived");
     if (status) this.store.patch(agentId, { refreshRequestedAt: this.now().toISOString() });
     if (state === "running") {
-      if (status) this.store.patch(agentId, { refreshPending: true });
-      else this.pendingWithoutStatus.add(agentId);
+      // A plain refresh doesn't take back a request for milestones that is still held.
+      if (status) this.store.patch(agentId, { refreshPending: about ?? (status.refreshPending || true) });
+      else this.pendingWithoutStatus.set(agentId, about ?? this.pendingWithoutStatus.get(agentId) ?? true);
       return { sent: false };
     }
-    await this.courier.send(agentId, prompt ?? this.prompt(agentId));
+    await this.courier.send(agentId, prompt ?? this.prompt(agentId, about));
     return { sent: true };
   }
 
@@ -197,14 +204,18 @@ export class StatusService {
 
   /**
    * The panel opening (`auto`: stale cards only) or the Refresh button (every card that missed a
-   * turn, plus `silent` agents that never published one). Returns how many agents were asked.
+   * turn, plus `silent` agents that never published one). `about` milestones asks every card without them
+   * instead. Returns how many agents were asked.
    */
-  async refreshAll(workspaceId: string | undefined, { auto = false, silent = [] as string[] } = {}): Promise<{ asked: number }> {
+  async refreshAll(workspaceId: string | undefined, { auto = false, silent = [], about }: { auto?: boolean; silent?: string[]; about?: About } = {}): Promise<{ asked: number }> {
     const threshold = auto ? STALE_TURNS : 1;
     const targets = [
       ...this.store
         .list(workspaceId)
-        .filter((status) => status.turnsSince >= threshold && !status.refreshPending)
+        .filter((status) =>
+          // A held plain refresh doesn't ask for milestones, so the request replaces it.
+          about ? !status.milestones?.length && status.refreshPending !== about : status.turnsSince >= threshold && !status.refreshPending,
+        )
         .map((status) => ({ agentId: status.agentId, workspaceId: status.workspaceId })),
       ...(auto || !workspaceId ? [] : silent.map((agentId) => ({ agentId, workspaceId }))),
     ];
@@ -217,7 +228,7 @@ export class StatusService {
     for (const { agentId, workspaceId: targetWorkspace } of targets) {
       if ((await hidden(targetWorkspace)) || (await this.helper(agentId))) continue;
       try {
-        if (!(await this.refresh(agentId, { auto })).skipped) asked += 1;
+        if (!(await this.refresh(agentId, { auto, about })).skipped) asked += 1;
       } catch (error) {
         console.error(`[status] could not refresh ${agentId}`, error);
       }
@@ -230,12 +241,14 @@ export class StatusService {
     await this.captureFromReply(agentId, timeline);
     const prompt = turnPrompt(timeline);
     const status = this.store.turnEnded(agentId, answersTurn(origin ? { ...prompt, origin } : prompt));
-    const pending = status?.refreshPending || this.pendingWithoutStatus.delete(agentId);
+    const pending = status?.refreshPending || this.pendingWithoutStatus.get(agentId);
+    this.pendingWithoutStatus.delete(agentId);
     if (!pending) return;
+    const about = pending === true ? undefined : pending;
     if (status) this.store.patch(agentId, { refreshPending: false });
     // The turn that just ended already answered the request.
-    if (status && status.turnsSince === 0) return;
-    await this.courier.send(agentId, this.prompt(agentId));
+    if (status && (about ? status.milestones?.length : status.turnsSince === 0)) return;
+    await this.courier.send(agentId, this.prompt(agentId, about));
   }
 
   /** An idle agent's working or blocked card lost its last live child: ask it to look at its children and update. */
@@ -243,7 +256,8 @@ export class StatusService {
     return this.refresh(agentId, { prompt: this.isEquipped(agentId) ? WAKE_PROMPT : FALLBACK_PROMPT });
   }
 
-  private prompt(agentId: string): string {
+  private prompt(agentId: string, about?: About): string {
+    if (about) return MILESTONES_PROMPT;
     return this.isEquipped(agentId) ? REFRESH_PROMPT : FALLBACK_PROMPT;
   }
 
@@ -276,7 +290,7 @@ export class StatusService {
   }
 
   /** Refresh requests for agents that have never published a status; in memory only. */
-  private readonly pendingWithoutStatus = new Set<string>();
+  private readonly pendingWithoutStatus = new Map<string, true | About>();
 }
 
 /** The assistant text after the last user message; streamed replies arrive as several items. */

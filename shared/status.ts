@@ -98,8 +98,8 @@ export const StatusSchema = z.object({
   repliesSince: z.number().optional(),
   /** status_set was called during the turn now running; cleared when it ends. */
   setThisTurn: z.boolean().optional(),
-  /** The human pressed Refresh while the agent was mid-turn; the request goes out when it ends. */
-  refreshPending: z.boolean().optional(),
+  /** The human pressed Refresh, or asked for milestones, while the agent was mid-turn; the request goes out when it ends. */
+  refreshPending: z.union([z.boolean(), z.literal("milestones")]).optional(),
   /** When an update was requested and not yet answered (status_set clears it); auto refresh skips these. */
   refreshRequestedAt: z.string().optional(),
   archived: z.boolean().optional(),
@@ -223,6 +223,9 @@ export interface OverviewStatus {
   goal?: string;
   summary: string;
   now?: string;
+  /** The card's own lists, in order, for a job without milestones; older hosts drop them. */
+  done?: string[];
+  next?: string[];
   /** Epoch ms of the card's last update. */
   updatedAt: number;
   /** What a blocked card waits on, resolved for display. Only while the state is blocked; older hosts drop it. */
@@ -239,6 +242,8 @@ export function overviewStatus(status: Status, agent: TurnState, blockers: reado
     ...(status.goal ? { goal: status.goal } : {}),
     summary: status.tldr,
     ...(status.now ? { now: status.now } : {}),
+    ...(status.done.length > 0 ? { done: [...status.done] } : {}),
+    ...(status.next.length > 0 ? { next: [...status.next] } : {}),
     updatedAt: Date.parse(status.updatedAt),
     ...(status.state === "blocked" && blockers.length > 0 ? { blockedBy: [...blockers] } : {}),
     ...(progress ? { progress } : {}),
@@ -374,20 +379,25 @@ export const syncAsks = defineRpc({
   output: z.object({ sent: z.boolean() }),
 });
 
+/** What a request asks for in particular; without it, the whole status. */
+export const AboutSchema = z.literal("milestones");
+export type About = z.infer<typeof AboutSchema>;
+
 /** Ask an agent to update its status. Sent now if it is idle or can take a steer, otherwise when its turn ends. */
 export const refreshStatus = defineRpc({
   name: "status.refresh",
-  input: z.object({ agentId: z.string() }),
+  input: z.object({ agentId: z.string(), about: AboutSchema.optional() }),
   output: z.object({ sent: z.boolean() }),
 });
 
 /**
  * Bring a workspace (or every workspace) up to date: ask each agent whose card is out of date.
  * `auto` is the panel opening: only stale cards, at most once per update. Otherwise the Refresh
- * button: every card that missed a turn, plus agents with no card yet.
+ * button: every card that missed a turn, plus agents with no card yet. `about` milestones: every card
+ * without them, plus agents with no card yet.
  */
 export const refreshAll = defineRpc({
   name: "status.refresh-all",
-  input: z.object({ workspaceId: z.string().optional(), auto: z.boolean().optional() }),
+  input: z.object({ workspaceId: z.string().optional(), auto: z.boolean().optional(), about: AboutSchema.optional() }),
   output: z.object({ asked: z.number() }),
 });
