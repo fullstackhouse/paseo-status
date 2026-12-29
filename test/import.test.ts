@@ -155,6 +155,21 @@ describe("the import", () => {
     expect(new HistoryImport(root, store, find).earlierMissing("codex")).toBe(true);
   });
 
+  it("says so too when the history only has updates from after it began", async () => {
+    const store = storeAt(20);
+    for (const id of ["from-replies", "new-session", "whole"]) store.set(WS, id, card);
+    transcript(["{}"], { session: "session-2" });
+    transcript(call(25, { tldr: "After /clear." }), { session: "session-3" });
+    // The recorded update itself: its result is timed a moment after the history's copy.
+    const whole = call(20, { tldr: "Live." }).map((line) => line.replaceAll(time(20), new Date(Date.parse(time(20)) + 900).toISOString()));
+    transcript(whole, { session: "session-4" });
+    const history = start(store);
+    const agents = ["from-replies", "new-session", "whole"].map((id, index) => ({ ...agent, id, sessionId: `session-${index + 2}` }));
+    await history.run(agents);
+    expect(agents.map(({ id }) => history.earlierMissing(id))).toEqual([true, true, false]);
+    expect(texts(store)).toEqual(["from-replies Live.", "new-session Live.", "whole Live."]);
+  });
+
   it("skips agents created since the history began, which may be before this version", async () => {
     const store = storeAt(20);
     store.set(WS, "agent-2", card);

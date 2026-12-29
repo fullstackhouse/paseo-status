@@ -14,6 +14,9 @@ export interface ImportAgent {
   sessionId?: string;
 }
 
+/** A transcript times a call's result, a little after the history recorded the same update. */
+const RESULT_DELAY_MS = 5_000;
+
 const StateSchema = z.object({
   /** When this host began to keep history. Agents created later have all of theirs. */
   since: z.string(),
@@ -59,10 +62,13 @@ export class HistoryImport {
 
   private async importAgent(agent: ImportAgent): Promise<boolean> {
     const path = agent.sessionId ? this.find({ sessionId: agent.sessionId, cwd: agent.cwd }) : undefined;
-    if (path) this.store.history.addEarlier(agent.workspaceId, agent.id, await publishedUpdates(path, agent));
-    // A card with nothing behind it came from updates nobody recorded, such as `paseo-status` reply blocks.
-    const recorded = this.store.history.read(agent.workspaceId).some((update) => update.agentId === agent.id);
-    return this.store.get(agent.id) !== undefined && !(path && recorded);
+    const updates = path ? await publishedUpdates(path, agent) : [];
+    const first = this.store.history.read(agent.workspaceId).find((update) => update.agentId === agent.id)?.at;
+    this.store.history.addEarlier(agent.workspaceId, agent.id, updates);
+    // Only a transcript that reaches back to the first recorded update shows how the job began. Without
+    // one, the card came from updates nobody recorded, such as `paseo-status` reply blocks.
+    const reachesBack = updates[0] !== undefined && (first === undefined || Date.parse(updates[0].at) <= Date.parse(first) + RESULT_DELAY_MS);
+    return this.store.get(agent.id) !== undefined && !reachesBack;
   }
 
   private save(): void {
