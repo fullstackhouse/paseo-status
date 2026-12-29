@@ -1,12 +1,17 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { nextPlan } from "../shared/milestones";
+import { nextPlan, type Plan } from "../shared/milestones";
 import type { Status } from "../shared/status";
 import { StatusHistoryLog } from "./history";
 
 type WorkspaceFile = Record<string, Status>;
 
 export type StatusInput = Pick<Status, "state" | "goal" | "tldr" | "now" | "done" | "next" | "blockedBy" | "milestones" | "openEnded">;
+
+/** What an update keeps from the one before when it leaves it out: the goal and the plan. "" clears the goal. */
+export function carryOver(previous: Pick<Status, "goal"> & Plan | undefined, input: Pick<StatusInput, "goal" | "milestones" | "openEnded">, at: string): Pick<Status, "goal"> & Plan {
+  return { goal: input.goal === undefined ? previous?.goal : input.goal.trim() || undefined, ...nextPlan(previous, input, at) };
+}
 
 /** One JSON file per workspace, keyed by agent. Single writer (the plugin process). */
 export class StatusStore {
@@ -36,13 +41,10 @@ export class StatusStore {
   /** A `title` in the input named the chat; it isn't part of the card. */
   set(workspaceId: string, agentId: string, { title: _title, ...input }: StatusInput & { title?: string }): Status {
     const previous = this.get(agentId);
-    // The goal is sticky: agents send it when the job or its overall progress changes, not every call.
-    const goal = input.goal === undefined ? previous?.goal : input.goal.trim() || undefined;
     const updatedAt = this.now().toISOString();
     const status = this.write(workspaceId, agentId, {
       ...input,
-      goal,
-      ...nextPlan(previous, input, updatedAt),
+      ...carryOver(previous, input, updatedAt),
       blockedBy: input.blockedBy?.length ? input.blockedBy : undefined,
       agentId,
       workspaceId,

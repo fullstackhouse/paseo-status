@@ -117,6 +117,8 @@ export const statusHistory = defineRpc({
     /** Whose history it is; null when there is none. */
     agentId: z.string().nullable(),
     timeline: z.array(TimelineEventSchema),
+    /** The agent published updates before its first one here, and they couldn't be recovered. */
+    earlierMissing: z.boolean(),
     updates: z.array(UpdateSchema),
     /** Pass back as `before` for older updates; null at the first one. */
     before: z.number().nullable(),
@@ -124,7 +126,11 @@ export const statusHistory = defineRpc({
 });
 export type StatusHistory = z.infer<typeof statusHistory.output>;
 
-export function historyPage(updates: readonly Update[], request: { agentId?: string; before?: number; limit: number }): StatusHistory {
+export function historyPage(
+  updates: readonly Update[],
+  request: { agentId?: string; before?: number; limit: number },
+  earlierMissing: (agentId: string) => boolean = () => false,
+): StatusHistory {
   const agentId = request.agentId ?? leadAgent(updates);
   const own = updates.filter((update) => update.agentId === agentId);
   const end = Math.min(request.before ?? own.length, own.length);
@@ -132,6 +138,7 @@ export function historyPage(updates: readonly Update[], request: { agentId?: str
   return {
     agentId: own.length > 0 ? agentId : null,
     timeline: deriveTimeline(own),
+    earlierMissing: own.length > 0 && agentId !== null && earlierMissing(agentId),
     updates: own.slice(start, end).reverse(),
     before: start > 0 ? start : null,
   };

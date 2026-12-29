@@ -50,6 +50,9 @@ export const TOOLS = toolsWith(UntitledInput);
 /** The tools for an agent that names its chat: status_set takes a title. */
 export const TITLED_TOOLS = toolsWith(SetInput);
 
+/** How the reply to a successful `status_set` starts; the import finds past ones by it. */
+export const PUBLISHED = "Status published";
+
 export const REFRESH_PROMPT =
   "[status] The human asked where things stand. Call status_set with your current status, then carry on with what you were doing, if anything.";
 
@@ -158,7 +161,7 @@ export class StatusService {
         // A host that can't take the title (or refuses it) must not fail the card.
         await this.nameChat(agentId, input.title).catch((error) => console.error(`[status] could not name the chat of ${agentId}`, error));
       }
-      return { text: `Status published (${status.state}).` };
+      return { text: `${PUBLISHED} (${status.state}).` };
     } catch (error) {
       const text = error instanceof z.ZodError ? z.prettifyError(error) : error instanceof Error ? error.message : String(error);
       return { text, isError: true };
