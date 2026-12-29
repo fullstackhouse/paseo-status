@@ -482,7 +482,13 @@ describe("agentCard", () => {
   const idle = { running: false, live: false };
 
   it("reports the card's facts, not a verdict: the state as written, when, and what backs it", () => {
-    expect(agentCard(card({}), idle)).toEqual({ agentId: AGENT, state: "waiting_on_you", updatedAt: Date.parse("2026-11-26T10:00:00Z") });
+    const updatedAt = Date.parse("2026-11-26T10:00:00Z");
+    expect(agentCard(card({}), idle)).toEqual({
+      agentId: AGENT,
+      state: "waiting_on_you",
+      updatedAt,
+      status: { state: "waiting_on_you", summary: card({}).tldr, updatedAt },
+    });
     expect(agentCard(card({ state: "working" }), { running: false, live: true, lastLiveAt: 5 })).toMatchObject({ state: "working", live: true, lastLiveAt: 5 });
   });
 

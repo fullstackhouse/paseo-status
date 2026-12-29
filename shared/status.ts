@@ -278,9 +278,11 @@ export interface AgentCard {
   lastLiveAt?: number;
   /** Descendant agents live in other workspaces, for an idle agent with a waiting card. */
   liveChildren?: string[];
+  /** The card's text, for an Overview opened from this agent's pill. Hosts before it drop the field. */
+  status?: OverviewStatus;
 }
 
-export function agentCard(status: Status, backing: Backing): AgentCard {
+export function agentCard(status: Status, backing: Backing, blockers: readonly BlockerView[] = []): AgentCard {
   return {
     agentId: status.agentId,
     state: status.state,
@@ -289,6 +291,7 @@ export function agentCard(status: Status, backing: Backing): AgentCard {
     ...(backing.live ? { live: true } : {}),
     ...(backing.lastLiveAt !== undefined ? { lastLiveAt: backing.lastLiveAt } : {}),
     ...(backing.liveChildren?.length ? { liveChildren: [...backing.liveChildren] } : {}),
+    status: overviewStatus(status, backing, blockers),
   };
 }
 

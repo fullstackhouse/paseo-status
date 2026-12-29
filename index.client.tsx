@@ -7,6 +7,7 @@ import type {
 } from "@getpaseo/plugin/client";
 import { contributeChatCards } from "./client/chat-cards";
 import { ChatTitleSettings } from "./client/settings";
+import { contributeStatusRequests, opensOverview, toggleOverview } from "./client/overview";
 import { contributeWorkspaceSummaries } from "./client/summary";
 import { age, AgentStatus, ANSWERED_LABEL, POLL_MS, STATE_LABELS, StatusView } from "./client/StatusView";
 import { isAnswered, listStatuses, refreshStatus, STALE_TURNS, type Status, type TurnState } from "./shared/status";
@@ -55,20 +56,27 @@ function pillFace(status: Status | undefined, agent: TurnState): { label: string
   };
 }
 
-/** A composer pill per agent showing its status; pressing it shows the card in a popover. */
+/** A composer pill per agent showing its status; pressing it opens Overview, or the card in a popover on older hosts. */
 function contributePills(client: PluginClientContext): () => void {
   const pills = new Map<string, PluginButtonRegistration>();
   const lifetime = new AbortController();
 
   const register = (agent: { id: string; workspaceId?: string | null }) => {
-    if (lifetime.signal.aborted || !agent.workspaceId || pills.has(agent.id)) return;
+    const { id: agentId, workspaceId } = agent;
+    if (lifetime.signal.aborted || !workspaceId || pills.has(agentId)) return;
     pills.set(
-      agent.id,
+      agentId,
       client.addComposerPill({
         id: "status",
-        workspaceId: agent.workspaceId,
-        agentId: agent.id,
-        button: { title: "Status", ...pillFace(undefined, undefined), behavior: { kind: "popover", Content: PillPopover } },
+        workspaceId,
+        agentId,
+        button: {
+          title: "Status",
+          ...pillFace(undefined, undefined),
+          behavior: opensOverview(client)
+            ? { kind: "action", onPress: () => toggleOverview(client, workspaceId, agentId) }
+            : { kind: "popover", Content: PillPopover },
+        },
       }),
     );
   };
@@ -156,9 +164,11 @@ export default function contribute(client: PluginClientContext) {
   const removePills = contributePills(client);
   // What each card says, for Paseo's Overview tab and, as facts, its workspace attention (sidebar grouping).
   const removeSummaries = contributeWorkspaceSummaries(client);
+  const removeStatusRequests = contributeStatusRequests(client);
   return () => {
     removeChatCards();
     removePills();
     removeSummaries();
+    removeStatusRequests();
   };
 }
