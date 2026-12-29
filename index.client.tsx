@@ -7,7 +7,7 @@ import type {
 } from "@getpaseo/plugin/client";
 import { contributeChatCards } from "./client/chat-cards";
 import { ChatTitleSettings } from "./client/settings";
-import { contributeStatusRequests, opensOverview, toggleOverview } from "./client/overview";
+import { contributeStatusHistory, contributeStatusRequests, opensOverview, toggleOverview } from "./client/overview";
 import { contributeWorkspaceSummaries } from "./client/summary";
 import { age, AgentStatus, ANSWERED_LABEL, POLL_MS, STATE_LABELS, StatusView } from "./client/StatusView";
 import { countLabel, progressOf } from "./shared/milestones";
@@ -167,10 +167,12 @@ export default function contribute(client: PluginClientContext) {
   // What each card says, for Paseo's Overview tab and, as facts, its workspace attention (sidebar grouping).
   const removeSummaries = contributeWorkspaceSummaries(client);
   const removeStatusRequests = contributeStatusRequests(client);
+  const removeStatusHistory = contributeStatusHistory(client);
   return () => {
     removeChatCards();
     removePills();
     removeSummaries();
     removeStatusRequests();
+    removeStatusHistory();
   };
 }

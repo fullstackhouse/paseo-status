@@ -251,7 +251,7 @@ function StatusCard(props: {
           <Button
             styles={styles}
             label={mutation.isPending ? "Asking…" : "Refresh"}
-            disabled={mutation.isPending || status.refreshPending}
+            disabled={mutation.isPending || Boolean(status.refreshPending)}
             onPress={() => mutation.mutate()}
           />
           {openAgent && <Button styles={styles} label="Open chat" onPress={() => openAgent(status.agentId)} />}

@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { BACKGROUND_SKIP, FALLBACK_PROMPT, HELPER_SKIP, INSTRUCTIONS, REFRESH_PROMPT, StatusService, SYNC_ASKS_PROMPT, TITLED_INSTRUCTIONS, TITLED_TOOLS, TOOLS, WAKE_PROMPT, type AgentState, type Courier } from "../server/service";
+import { BACKGROUND_SKIP, FALLBACK_PROMPT, HELPER_SKIP, INSTRUCTIONS, MILESTONES_PROMPT, REFRESH_PROMPT, StatusService, SYNC_ASKS_PROMPT, TITLED_INSTRUCTIONS, TITLED_TOOLS, TOOLS, WAKE_PROMPT, type AgentState, type Courier } from "../server/service";
 import { chatNamer } from "../server/chat-title";
 import { StatusStore } from "../server/store";
 import { agentCard, answersCard, answersTurn, runsReply, DONE_WITH_NEXT, isAnswered, needsYou, stateTone, needsYouSince, overviewStatus, workspaceOverviewStatus, type Status } from "../shared/status";
@@ -432,8 +432,12 @@ describe("overviewStatus", () => {
       state: "waiting_on_you",
       summary: "Spec ready",
       now: "Waiting on your review",
+      done: card({}).done,
+      next: card({}).next,
       updatedAt: Date.parse("2026-11-12T10:00:00Z"),
     });
+    const bare = overviewStatus(card({ done: [], next: [] }), IDLE);
+    expect("done" in bare || "next" in bare).toBe(false);
     expect(overviewStatus(card({ state: "working", now: undefined }), RUNNING)).not.toHaveProperty("now");
     expect(overviewStatus(card({ goal: "Ship the spec" }), IDLE).goal).toBe("Ship the spec");
   });
@@ -558,7 +562,7 @@ describe("turns plugins start", () => {
   const ASK_ANSWER = '[asks] A3 (Merge PR #98?) "Merge with --admin": Merge it. When it is done, call ask_resolve for A3.';
 
   it("tells a human or child prompt from a plugin's check, reminder or watcher message", () => {
-    for (const text of [ASKS_CHECK, STUCK, PR_UPDATE, NOTHING_MOVING, REFRESH_PROMPT, SYNC_ASKS_PROMPT, WAKE_PROMPT, FALLBACK_PROMPT, "[asks] The human wants your asks up to date. Run ask_list."])
+    for (const text of [ASKS_CHECK, STUCK, PR_UPDATE, NOTHING_MOVING, REFRESH_PROMPT, MILESTONES_PROMPT, SYNC_ASKS_PROMPT, WAKE_PROMPT, FALLBACK_PROMPT, "[asks] The human wants your asks up to date. Run ask_list."])
       expect(answersCard(text), text).toBe(false);
     for (const text of ["merge it", ASK_ANSWER, "[asks] A3 (Pick) reply from the human: \"red\". Update or resolve A3 accordingly.", `${STUCK}\n${ASK_ANSWER}`, undefined])
       expect(answersCard(text), String(text)).toBe(true);

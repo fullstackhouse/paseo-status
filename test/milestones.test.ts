@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { KEEP_MS } from "../server/history";
-import { INSTRUCTIONS, StatusService, TITLED_INSTRUCTIONS } from "../server/service";
+import { type AgentState, INSTRUCTIONS, MILESTONES_PROMPT, REFRESH_PROMPT, StatusService, TITLED_INSTRUCTIONS } from "../server/service";
 import { StatusStore } from "../server/store";
 import { deriveTimeline, historyPage, type Update } from "../shared/history";
 import { countLabel, fullCountLabel, type Milestone, milestoneProblem, progressOf } from "../shared/milestones";
@@ -19,12 +19,16 @@ let dir: string;
 let clock: number;
 let store: StatusStore;
 let service: StatusService;
+let agentState: AgentState;
+let sent: { agentId: string; text: string }[];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "milestones-"));
   clock = Date.parse("2026-12-01T10:00:00Z");
+  agentState = "idle";
+  sent = [];
   store = new StatusStore(dir, () => new Date((clock += 60_000)));
-  service = new StatusService(store, { state: async () => "idle", send: async () => undefined }, async () => WS);
+  service = new StatusService(store, { state: async () => agentState, send: async (agentId, text) => void sent.push({ agentId, text }) }, async () => WS);
 });
 
 const publish = (input: object, agentId = AGENT) => service.callTool(agentId, "status_set", { ...card, ...input });
@@ -101,6 +105,51 @@ describe("milestones on status_set", () => {
   it("tells agents how to write them, within the size providers keep", () => {
     expect(INSTRUCTIONS).toMatch(/^ {2}- milestones: .*plain words/m);
     expect(TITLED_INSTRUCTIONS.length).toBeLessThan(4096);
+  });
+});
+
+describe("asking for milestones", () => {
+  const texts = () => sent.map(({ text }) => text);
+
+  it("asks one agent, whichever way it can answer", async () => {
+    await service.refresh(AGENT, { about: "milestones" });
+    expect(texts()).toEqual([MILESTONES_PROMPT]);
+    expect(MILESTONES_PROMPT).toMatch(/status_set tool that takes milestones/);
+    expect(MILESTONES_PROMPT).toMatch(/```paseo-status\n.*"milestones"/);
+  });
+
+  it("holds the request over a turn, and keeps it when only the card was updated or a refresh follows", async () => {
+    await publish({});
+    agentState = "running";
+    await service.refresh(AGENT, { about: "milestones" });
+    await service.refresh(AGENT);
+    await publish({ tldr: "No list yet." });
+    agentState = "idle";
+    await service.turnEnded(AGENT);
+    await service.turnEnded(AGENT);
+    expect(texts()).toEqual([MILESTONES_PROMPT]);
+  });
+
+  it("drops a held request once the agent listed them, and holds one for an agent without a card", async () => {
+    await publish({});
+    agentState = "running";
+    await service.refresh(AGENT, { about: "milestones" });
+    await service.refresh("agent-2", { about: "milestones" });
+    await publish({ milestones: [m("a", "left")] });
+    await service.turnEnded(AGENT);
+    await service.turnEnded("agent-2");
+    await service.turnEnded("agent-2");
+    expect(sent).toEqual([{ agentId: "agent-2", text: MILESTONES_PROMPT }]);
+  });
+
+  it("asks a workspace's agents that have none, up to date or not", async () => {
+    await publish({ milestones: [m("a", "left")] });
+    await publish({}, "agent-2");
+    expect(await service.refreshAll(WS, { about: "milestones", silent: ["agent-3"] })).toEqual({ asked: 2 });
+    expect(sent).toEqual(["agent-2", "agent-3"].map((agentId) => ({ agentId, text: MILESTONES_PROMPT })));
+    sent = [];
+    await service.refresh(AGENT);
+    expect(texts()).toEqual([REFRESH_PROMPT]);
   });
 });
 

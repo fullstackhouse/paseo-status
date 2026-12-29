@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { contributeStatusRequests, opensOverview, toggleOverview, type OverviewHost } from "../client/overview";
+import { contributeStatusHistory, contributeStatusRequests, opensOverview, toggleOverview, type OverviewHost } from "../client/overview";
+import type { StatusHistory } from "../shared/history";
 
 const WORKSPACE = "ws-1";
-type Request = { workspaceId: string; agentId?: string };
+type Request = { workspaceId: string; agentId?: string; about?: "milestones" };
 
 /** A host with one Explorer tab, recording what it was asked to do. */
 function fakeHost(shown?: { visible: boolean; panelId: string; agentId?: string }) {
@@ -83,8 +84,52 @@ describe("Overview's Refresh and Ask for status", () => {
     expect(ask({ workspaceId: WORKSPACE })).toBeUndefined();
   });
 
+  it("passes on what it asks for: milestones, from one agent or all", async () => {
+    const { host, calls, ask } = fakeHost();
+    contributeStatusRequests(host);
+    await ask({ workspaceId: WORKSPACE, agentId: "a1", about: "milestones" });
+    await ask({ workspaceId: WORKSPACE, about: "milestones" });
+    expect(calls.map((call) => call.input)).toEqual([{ agentId: "a1", about: "milestones" }, { workspaceId: WORKSPACE, about: "milestones" }]);
+  });
+
   it("does nothing on a Paseo without the API", () => {
     const { host } = fakeHost();
     expect(() => contributeStatusRequests({ ...host, addStatusRequestHandler: undefined })()).not.toThrow();
+  });
+});
+
+describe("Overview's timeline", () => {
+  const at = "2026-12-01T10:00:00.000Z";
+  const milestone = { id: "pay", title: "Customers can pay", state: "done" as const };
+  const page: StatusHistory = {
+    agentId: "a1",
+    earlierMissing: true,
+    timeline: [{ kind: "start", at, goal: "Sell gift cards" }, { kind: "finished", at, milestone }],
+    updates: [{ at, agentId: "a1", state: "working", tldr: "Payments work.", done: ["x"], next: [] }],
+    before: 50,
+  };
+
+  it("hands over one page, with times in epoch ms and only what Overview shows of an update", async () => {
+    let handler: Parameters<NonNullable<OverviewHost["addStatusHistoryHandler"]>>[0] | undefined;
+    const asked: unknown[] = [];
+    const remove = contributeStatusHistory({
+      rpc: async (rpc: { name: string }, input: unknown) => (asked.push([rpc.name, input]), page),
+      addStatusHistoryHandler: (next) => ((handler = next), () => (handler = undefined)),
+    } as OverviewHost);
+    const ms = Date.parse(at);
+    expect(await handler!({ workspaceId: WORKSPACE, agentId: "a1", before: 100 })).toEqual({
+      agentId: "a1",
+      earlierMissing: true,
+      timeline: [{ kind: "start", at: ms, goal: "Sell gift cards" }, { kind: "finished", at: ms, milestone }],
+      updates: [{ at: ms, state: "working", summary: "Payments work." }],
+      before: 50,
+    });
+    expect(asked).toEqual([["status.history", { workspaceId: WORKSPACE, agentId: "a1", before: 100 }]]);
+    remove();
+    expect(handler).toBeUndefined();
+  });
+
+  it("does nothing on a Paseo without the API", () => {
+    expect(() => contributeStatusHistory(fakeHost().host)()).not.toThrow();
   });
 });
