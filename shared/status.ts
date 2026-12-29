@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { MAX_MILESTONES, MilestoneSchema, progressOf, type Progress } from "./milestones";
 
 export const STATES = ["working", "waiting_on_you", "blocked", "done"] as const;
 /** Turns without an update after which a card counts as stale: flagged, and refreshed when the panel opens. */
@@ -40,6 +41,13 @@ export const StatusInputSchema = z.object({
   now: z.string().max(400).optional(),
   done: z.array(z.string().min(1).max(300)).max(12).default([]),
   next: z.array(z.string().min(1).max(300)).max(12).default([]),
+  /** The job's results, in order. Sticky like the goal. `milestoneProblem` holds the rules a schema can't. */
+  milestones: z
+    .array(MilestoneSchema)
+    .max(MAX_MILESTONES, `At most ${MAX_MILESTONES} milestones. Leave out the oldest finished ones: they stay counted.`)
+    .optional(),
+  /** The work has no end, so it shows a count and no total. Sticky; false clears it. */
+  openEnded: z.boolean().optional(),
   /** What a blocked card waits on. Replaced on each call; shown only while the state is blocked. */
   blockedBy: z.array(BlockerSchema).max(8).optional(),
   /**
@@ -77,6 +85,12 @@ export const StatusSchema = z.object({
   next: z.array(z.string()),
   /** What a blocked card waits on, as the agent named it. */
   blockedBy: z.array(BlockerSchema).optional(),
+  /** The job's results, with what the store remembers about them (`Plan`). */
+  milestones: z.array(MilestoneSchema).optional(),
+  openEnded: z.boolean().optional(),
+  earlierDone: z.array(z.string()).optional(),
+  firstTotal: z.number().optional(),
+  progressedAt: z.string().optional(),
   updatedAt: z.string(),
   /** Turns that ended since the agent last called status_set. */
   turnsSince: z.number(),
@@ -213,9 +227,12 @@ export interface OverviewStatus {
   updatedAt: number;
   /** What a blocked card waits on, resolved for display. Only while the state is blocked; older hosts drop it. */
   blockedBy?: BlockerView[];
+  /** Milestones and their count, once the agent lists some; older hosts drop it. */
+  progress?: Progress;
 }
 
 export function overviewStatus(status: Status, agent: TurnState, blockers: readonly BlockerView[] = []): OverviewStatus {
+  const progress = progressOf(status);
   return {
     state: status.state,
     ...(isAnswered(status, agent) ? { answered: true } : {}),
@@ -224,12 +241,13 @@ export function overviewStatus(status: Status, agent: TurnState, blockers: reado
     ...(status.now ? { now: status.now } : {}),
     updatedAt: Date.parse(status.updatedAt),
     ...(status.state === "blocked" && blockers.length > 0 ? { blockedBy: [...blockers] } : {}),
+    ...(progress ? { progress } : {}),
   };
 }
 
 /**
- * The Overview status for a workspace: its newest card, with the newest goal any agent there set,
- * since a helper agent's card often has none.
+ * The Overview status for a workspace: its newest card, with the newest goal and milestones any agent
+ * there set, since a helper agent's card often has none.
  */
 export function workspaceOverviewStatus(
   cards: readonly Status[],
@@ -240,7 +258,9 @@ export function workspaceOverviewStatus(
   if (!latest) return null;
   const status = overviewStatus(latest, agentOf(latest.agentId), blockers[latest.agentId]);
   const goal = newestCard(cards.filter((card) => card.goal))?.goal;
-  return goal ? { ...status, goal } : status;
+  const planned = newestCard(cards.filter((card) => card.milestones?.length));
+  const progress = planned && progressOf(planned);
+  return { ...status, ...(goal ? { goal } : {}), ...(progress ? { progress } : {}) };
 }
 
 export function newestCard(cards: readonly Status[]): Status | undefined {

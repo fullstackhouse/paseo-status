@@ -16,6 +16,7 @@ import { isStatusPermission } from "./server/permissions";
 import { StatusService, type Courier } from "./server/service";
 import { reportNeedsYou, snoozedWorkspaces } from "./server/snooze";
 import { StatusStore } from "./server/store";
+import { historyPage, statusHistory } from "./shared/history";
 import { chatTitleSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
@@ -24,7 +25,9 @@ export default function contribute(server: PluginServerContext) {
   // The daemon session behind `paseo` lives as long as this subprocess; any hook or handler hands it over.
   let paseo: PaseoApi | null = null;
   const capture = (api: PaseoApi) => {
-    paseo ??= api;
+    if (paseo) return;
+    paseo = api;
+    void pruneHistory(api).catch((error) => console.error("[status] could not prune old history", error));
   };
   const requirePaseo = () => {
     if (!paseo) throw new Error("No daemon session yet");
@@ -46,6 +49,17 @@ export default function contribute(server: PluginServerContext) {
     return pickCaller(entries.map((entry) => entry.agent), cwd);
   };
   const store = new StatusStore(dir);
+  /** Once per load: drops the history of workspaces that are gone. */
+  const pruneHistory = async (api: PaseoApi) => {
+    const ids = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const { entries, pageInfo } = await api.workspaces.list({ includeBackground: true, page: { limit: 200, cursor } });
+      for (const workspace of entries) ids.add(workspace.id);
+      cursor = pageInfo.hasMore ? (pageInfo.nextCursor ?? undefined) : undefined;
+    } while (cursor);
+    store.history.prune(ids);
+  };
   const courier: Courier = {
     async state(agentId) {
       const handle = requirePaseo().agents.ref(agentId);
@@ -320,6 +334,10 @@ export default function contribute(server: PluginServerContext) {
       return {};
     });
     return { statuses, silent, agents, workspaces, backing, blockers };
+  });
+  server.handle(statusHistory, ({ workspaceId, ...request }, { paseo: api }) => {
+    capture(api);
+    return historyPage(store.history.read(workspaceId), request);
   });
   server.handle(refreshAll, async ({ workspaceId, auto }, { paseo: api }) => {
     capture(api);

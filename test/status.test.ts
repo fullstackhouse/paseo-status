@@ -215,14 +215,14 @@ describe("status", () => {
       on = false;
       expect(await titled.toolsFor(AGENT)).toEqual({ tools: TOOLS });
       expect(await titled.instructionsFor(AGENT)).toEqual({ instructions: INSTRUCTIONS });
-      expect(JSON.stringify(TOOLS)).not.toContain('"title"');
-      expect(INSTRUCTIONS).not.toMatch(/title/);
+      expect(TOOLS[0]!.inputSchema.properties).not.toHaveProperty("title");
+      expect(INSTRUCTIONS).not.toMatch(/^ {2}- title:/m);
     });
 
     it("is offered in the tool schema and the instructions while the setting is on", async () => {
       expect(await titled.toolsFor(AGENT)).toEqual({ tools: TITLED_TOOLS });
       expect(await titled.instructionsFor(AGENT)).toEqual({ instructions: TITLED_INSTRUCTIONS });
-      expect(JSON.stringify(TITLED_TOOLS[0]!.inputSchema)).toContain('"title"');
+      expect(TITLED_TOOLS[0]!.inputSchema.properties).toHaveProperty("title");
       expect(TITLED_INSTRUCTIONS).toMatch(/^ {2}- goal: .*\n {2}- title: .*· PR 312/m);
       expect(TITLED_INSTRUCTIONS.replace(/\n {2}- title: .*$/m, "")).toBe(INSTRUCTIONS);
     });
