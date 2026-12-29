@@ -38,7 +38,7 @@ Status is a [Paseo](https://paseo.sh) plugin. Each agent keeps a short, plain-la
 - **inline in the agent's chat**, where it called `status_set`, folded to one line you press to open: the latest call opens to the live card (labels, age, Refresh); earlier calls open to what they said then, as "Earlier status". A status sent as a `paseo-status` reply block stays a code block in the reply;
 - a **pill in each agent's composer**, next to Tasks and Subagents, showing the card's state and age (`waiting on you · 6m`), or its milestone count once the agent lists some (`waiting on you · 6 of 7`, `working · 35 done`), and `· stale` when it missed two turns. Pressing it opens Paseo's Overview for that chat, with its card: a sheet over the chat on a phone, the Explorer's Overview tab on a wide screen, where a second press closes it. Overview's **Refresh** and **Ask for status** ask the agent. Agents without a card show `No status`. A Paseo without `paseo/overview` (only FSH builds have it) shows the card in a popover instead;
 - a **Status** panel in each workspace (⌘K: "Open status for this workspace"), which can also sit in the Explorer next to files and changes;
-- a **Status** screen covering every workspace (⌘K: "Open status across workspaces").
+- a **Status** screen covering every workspace on this host (⌘K: "Open status across workspaces"), on a Paseo without its own Workspaces screen. Where Paseo has one, it shows every workspace on every connected host, and this screen and its command go away.
 
 ## Snoozed workspaces
 
