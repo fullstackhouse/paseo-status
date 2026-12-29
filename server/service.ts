@@ -212,7 +212,10 @@ export class StatusService {
     const targets = [
       ...this.store
         .list(workspaceId)
-        .filter((status) => (about ? !status.milestones?.length : status.turnsSince >= threshold) && !status.refreshPending)
+        .filter((status) =>
+          // A held plain refresh doesn't ask for milestones, so the request replaces it.
+          about ? !status.milestones?.length && status.refreshPending !== about : status.turnsSince >= threshold && !status.refreshPending,
+        )
         .map((status) => ({ agentId: status.agentId, workspaceId: status.workspaceId })),
       ...(auto || !workspaceId ? [] : silent.map((agentId) => ({ agentId, workspaceId }))),
     ];

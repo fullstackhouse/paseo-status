@@ -151,6 +151,17 @@ describe("asking for milestones", () => {
     await service.refresh(AGENT);
     expect(texts()).toEqual([REFRESH_PROMPT]);
   });
+
+  it("replaces a plain refresh a busy agent still holds, and asks it once", async () => {
+    await publish({});
+    agentState = "running";
+    await service.refresh(AGENT);
+    expect(await service.refreshAll(WS, { about: "milestones" })).toEqual({ asked: 1 });
+    expect(await service.refreshAll(WS, { about: "milestones" })).toEqual({ asked: 0 });
+    agentState = "idle";
+    await service.turnEnded(AGENT);
+    expect(texts()).toEqual([MILESTONES_PROMPT]);
+  });
 });
 
 describe("the count", () => {
