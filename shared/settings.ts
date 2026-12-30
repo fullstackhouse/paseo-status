@@ -11,3 +11,5 @@ export const chatTitleSettings = defineSettings({
     nameWorkspaces: z.boolean().default(false),
   }),
 });
+
+export type ChatTitleSettingsValues = z.infer<typeof chatTitleSettings.schema>;
