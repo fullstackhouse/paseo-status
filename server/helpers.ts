@@ -61,3 +61,10 @@ export function helperIds(agents: readonly AgentLink[], selfServerId: string | n
       .map((agent) => agent.id),
   );
 }
+
+/** Whether `agentId` is the workspace's only chat, helpers aside. `agents` are the host's open ones. */
+export function isOnlyChat(agents: readonly AgentLink[], agentId: string, workspaceId: string, selfServerId: string | null = null): boolean {
+  const helpers = helperIds(agents, selfServerId);
+  const chats = agents.filter((agent) => agent.workspaceId === workspaceId && !helpers.has(agent.id));
+  return chats.length === 1 && chats[0]!.id === agentId;
+}
