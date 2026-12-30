@@ -134,7 +134,7 @@ export default function contribute(client: PluginClientContext) {
     Component: WorkspacePanel,
   });
   contributeStatusScreen(client, GlobalScreen);
-  client.addSettingsScreen({ id: "chat-titles", title: "Chat titles", icon: "MessageSquareText", Component: ChatTitleSettings });
+  client.addSettingsScreen({ id: "chat-titles", title: "Chat and workspace titles", icon: "MessageSquareText", Component: ChatTitleSettings });
   client.addCommandCenterItem({
     id: "open-status",
     title: "Open status for this workspace",

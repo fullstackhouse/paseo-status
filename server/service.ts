@@ -19,7 +19,7 @@ export const INSTRUCTIONS = `status_set publishes where your work stands to a st
   - state: working, waiting_on_you, blocked or done. Use working while you, a heartbeat or a background job still own the next step; waiting_on_you when the human has to act; blocked only when nothing can move until another workspace or another person acts (a child workspace still running, a peer's code review), not for CI, builds, deploys or your own subagents, which are working; done once nothing is left for you or the human, so next is empty. Finished work that waits on the human to test, review or merge it is waiting_on_you, not done. When blocked, list what blocks you in blockedBy: {kind, ref, reason?} with kind pr (ref "owner/repo#N" or URL), agent (agent id), workspace (workspace id), person (a name) or other.
 - Messages starting with [status] are the human asking for an update: call status_set.`;
 
-/** The title line, added below the goal line for agents created while the "Name chats from the status card" setting is on. */
+/** The title line, added below the goal line for agents created while a setting that names chats or workspaces from the card is on. */
 const TITLE_LINE = `  - title: a few words naming what this chat is about, at most 60 characters ("Gift-card checkout"). If the chat has its own PR, end with it ("Gift-card checkout · PR 312"); a PR you only wait on isn't the chat's own. Send it on your first call and again when the chat's subject changes.`;
 const GOAL_LINE = /^ {2}- goal: .*$/m;
 
@@ -125,21 +125,40 @@ export class StatusService {
      * the sidebar (paseo-asks), and a skip here read as "asks are off too", so runs never raised the ask.
      */
     private readonly isScheduledRun: (agentId: string) => Promise<boolean> = async () => false,
+    /** Names the agent's workspace from its card's title; resolves to whether it landed. Leaves a workspace with several chats alone. */
+    private readonly nameWorkspace: (agentId: string, workspaceId: string, title: string) => Promise<boolean> = async () => false,
+    /** The "Name workspaces from the status card" setting is on and the host can take the title. */
+    private readonly namesWorkspaces: () => Promise<boolean> = async () => false,
   ) {}
 
   async instructionsFor(agentId: string | null): Promise<{ instructions: string | undefined }> {
     if (await this.helper(agentId)) return { instructions: undefined };
-    return { instructions: (await this.titles()) ? TITLED_INSTRUCTIONS : INSTRUCTIONS };
+    return { instructions: (await this.takesTitle()) ? TITLED_INSTRUCTIONS : INSTRUCTIONS };
   }
 
   async toolsFor(agentId: string | null): Promise<{ tools: typeof TOOLS }> {
     if (await this.helper(agentId)) return { tools: [] };
-    return { tools: (await this.titles()) ? TITLED_TOOLS : TOOLS };
+    return { tools: (await this.takesTitle()) ? TITLED_TOOLS : TOOLS };
   }
 
-  /** A failed settings read names no chat. */
-  private async titles(): Promise<boolean> {
-    return this.namesChats().catch(() => false);
+  /** What a card's title names. A failed settings read names nothing. */
+  private async titleTargets(): Promise<{ chat: boolean; workspace: boolean }> {
+    const [chat, workspace] = await Promise.all([this.namesChats().catch(() => false), this.namesWorkspaces().catch(() => false)]);
+    return { chat, workspace };
+  }
+
+  private async takesTitle(): Promise<boolean> {
+    const { chat, workspace } = await this.titleTargets();
+    return chat || workspace;
+  }
+
+  /** A host that can't take the title (or refuses it) must not fail the card. */
+  private async applyTitle(agentId: string, workspaceId: string, title: string): Promise<void> {
+    const { chat, workspace } = await this.titleTargets();
+    await Promise.all([
+      chat && this.nameChat(agentId, title).catch((error) => console.error(`[status] could not name the chat of ${agentId}`, error)),
+      workspace && this.nameWorkspace(agentId, workspaceId, title).catch((error) => console.error(`[status] could not name the workspace of ${agentId}`, error)),
+    ]);
   }
 
   /** Unknown callers (Codex on hosts without its agent ID) and failed lookups keep the tool. */
@@ -162,11 +181,8 @@ export class StatusService {
       const problem = this.milestoneProblem(agentId, input);
       if (problem) return { text: problem, isError: true };
       const status = this.store.set(workspaceId, agentId, input);
-      // Turning the setting off stops agents created while it was on from naming their chat.
-      if (input.title && (await this.titles())) {
-        // A host that can't take the title (or refuses it) must not fail the card.
-        await this.nameChat(agentId, input.title).catch((error) => console.error(`[status] could not name the chat of ${agentId}`, error));
-      }
+      // The settings are read again here: turning one off stops agents created while it was on.
+      if (input.title) await this.applyTitle(agentId, workspaceId, input.title);
       return { text: `${PUBLISHED} (${status.state}).` };
     } catch (error) {
       const text = error instanceof z.ZodError ? z.prettifyError(error) : error instanceof Error ? error.message : String(error);

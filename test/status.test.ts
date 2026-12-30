@@ -278,6 +278,55 @@ describe("status", () => {
     });
   });
 
+  describe("a workspace title", () => {
+    let named: { agentId: string; workspaceId: string; title: string }[];
+    let chats: string[];
+    const serviceWith = (on: { chats: boolean; workspaces: boolean }, nameWorkspace?: () => Promise<boolean>) =>
+      new StatusService(
+        store,
+        courier,
+        async () => WS,
+        () => true,
+        undefined,
+        undefined,
+        undefined,
+        async (_agentId, title) => chats.push(title) > 0,
+        async () => on.chats,
+        undefined,
+        nameWorkspace ?? (async (agentId, workspaceId, title) => named.push({ agentId, workspaceId, title }) > 0),
+        async () => on.workspaces,
+      );
+    const titledStatus = { ...status, title: "Gift-card checkout" };
+    beforeEach(() => {
+      named = [];
+      chats = [];
+    });
+
+    it("is asked for and names only the workspace while just that setting is on", async () => {
+      const service = serviceWith({ chats: false, workspaces: true });
+      expect(await service.toolsFor(AGENT)).toEqual({ tools: TITLED_TOOLS });
+      expect(await service.instructionsFor(AGENT)).toEqual({ instructions: TITLED_INSTRUCTIONS });
+      await service.callTool(AGENT, "status_set", titledStatus);
+      expect(named).toEqual([{ agentId: AGENT, workspaceId: WS, title: "Gift-card checkout" }]);
+      expect(chats).toEqual([]);
+    });
+
+    it("stays as it is while only the chat setting is on", async () => {
+      await serviceWith({ chats: true, workspaces: false }).callTool(AGENT, "status_set", titledStatus);
+      expect(named).toEqual([]);
+      expect(chats).toEqual(["Gift-card checkout"]);
+    });
+
+    it("still publishes the card and names the chat when the host rejects it", async () => {
+      const service = serviceWith({ chats: true, workspaces: true }, async () => {
+        throw new Error("Workspace not found");
+      });
+      expect(await service.callTool(AGENT, "status_set", titledStatus)).toEqual({ text: "Status published (working)." });
+      expect(chats).toEqual(["Gift-card checkout"]);
+      expect(store.get(AGENT)?.tldr).toBe(status.tldr);
+    });
+  });
+
   describe("a helper agent (started by another agent)", () => {
     const HELPER = "helper-1";
     let scoped: StatusService;

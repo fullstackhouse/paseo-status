@@ -7,7 +7,7 @@ import { HistoryImport } from "./server/import";
 import { installBridge } from "./server/bridge";
 import { chatNamer, hostNamesChats } from "./server/chat-title";
 import { Equipped } from "./server/equipped";
-import { type AgentLink, helperIds, isHelperOf, linkOf as linkOfAgent, localParentId } from "./server/helpers";
+import { type AgentLink, helperIds, isHelperOf, isOnlyChat, linkOf as linkOfAgent, localParentId } from "./server/helpers";
 import { selfServerId } from "./server/hosts";
 import { listen } from "./server/listener";
 import { hasBackgroundWork, Liveness, type LiveAgent } from "./server/liveness";
@@ -17,6 +17,7 @@ import { isStatusPermission } from "./server/permissions";
 import { StatusService, type Courier } from "./server/service";
 import { reportNeedsYou, snoozedWorkspaces } from "./server/snooze";
 import { StatusStore } from "./server/store";
+import { hostNamesWorkspaces, setAutomaticWorkspaceTitle } from "./server/workspace-title";
 import { historyPage, statusHistory } from "./shared/history";
 import { chatTitleSettings } from "./shared/settings";
 
@@ -122,6 +123,19 @@ export default function contribute(server: PluginServerContext) {
     const settings = await chatTitles.read();
     return settings.status === "ready" && settings.values.nameChats;
   };
+  /** "Name workspaces from the status card" is on, on a host that takes the title. */
+  const namesWorkspaces = async () => {
+    if (!paseo || !hostNamesWorkspaces(paseo)) return false;
+    const settings = await chatTitles.read();
+    return settings.status === "ready" && settings.values.nameWorkspaces;
+  };
+  /** Several chats would take turns renaming their workspace, so only a workspace's one chat names it. */
+  const nameWorkspace = async (agentId: string, workspaceId: string, title: string) => {
+    const api = requirePaseo();
+    const agents = (await openAgents(api)).filter((agent) => !agent.internal).map(linkOfAgent);
+    if (!isOnlyChat(agents, agentId, workspaceId, await ownServerId(api))) return false;
+    return setAutomaticWorkspaceTitle(api, workspaceId, title);
+  };
   const service = new StatusService(
     store,
     courier,
@@ -133,6 +147,8 @@ export default function contribute(server: PluginServerContext) {
     chatNamer(requirePaseo),
     namesChats,
     isScheduledRun,
+    nameWorkspace,
+    namesWorkspaces,
   );
 
   type AgentPayload = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];

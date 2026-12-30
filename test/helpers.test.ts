@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { helperIds, isHelperOf, linkOf, localParentId } from "../server/helpers";
+import { helperIds, isHelperOf, isOnlyChat, linkOf, localParentId } from "../server/helpers";
 
 const lead = { id: "lead", workspaceId: "wks_a", parentAgentId: null };
 const SELF = "srv_b";
@@ -60,6 +60,14 @@ describe("parents on another host", () => {
     expect(isHelperOf(remote, null)).toBe(true);
     expect(localParentId(remote, null)).toBe("on-a");
     expect([...helperIds([lead, { ...own, parentAgentId: "lead" }, { ...own, id: "track", parentAgentId: "lead", workspaceId: "wks_b" }], SELF)]).toEqual(["child"]);
+  });
+
+  it("tells a workspace's only chat from one of several, helpers aside", () => {
+    const child = { id: "child", workspaceId: "wks_a", parentAgentId: "lead" };
+    const elsewhere = { id: "other", workspaceId: "wks_b", parentAgentId: null };
+    expect(isOnlyChat([lead, child, elsewhere], "lead", "wks_a")).toBe(true);
+    expect(isOnlyChat([lead, child, elsewhere], "child", "wks_a")).toBe(false);
+    expect(isOnlyChat([lead, { ...lead, id: "second" }], "lead", "wks_a")).toBe(false);
   });
 
   it("reads both parent labels off an agent", () => {
